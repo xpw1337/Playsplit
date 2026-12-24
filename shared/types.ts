@@ -1,0 +1,167 @@
+// The types that the server and the web page use together.
+
+export type ServiceName = 'youtube' | 'spotify';
+
+/** A song below this confidence goes to the user for a manual decision. */
+export const CONFIDENCE_LIMIT = 0.8;
+
+export interface PlaylistSummary {
+  id: string;
+  name: string;
+  songCount: number;
+  url: string;
+  image?: string | undefined;
+}
+
+export interface Source {
+  label: string;
+  url?: string | undefined;
+}
+
+/** What the app knows about the nature of a song. */
+export interface SongProfile {
+  isMusic: boolean;
+  genres: string[];
+  moods: string[];
+  themes: string[];
+  energy: 'low' | 'medium' | 'high' | 'unknown';
+  language: string;
+  era: string;
+  summary: string;
+  /** 0 to 1: how well the AI understands this song. */
+  confidence: number;
+  sources: Source[];
+}
+
+export type SongProblem =
+  | 'unavailable' // The service cannot add this item to a playlist.
+  | 'no_match' // Open music data has no entry for this Spotify song.
+  | 'not_music' // A podcast, a talk, or some other item that is not a song.
+  | 'not_analyzed'; // The AI gave no usable answer.
+
+export interface Assignment {
+  /** null = leave the song out of all sub-playlists. */
+  groupId: string | null;
+  confidence: number;
+  reason: string;
+  by: 'ai' | 'user';
+}
+
+export interface Song {
+  key: string;
+  title: string;
+  artist: string;
+  url: string;
+  image?: string | undefined;
+  profile?: SongProfile | undefined;
+  problem?: SongProblem | undefined;
+  assignment?: Assignment | undefined;
+  written?: boolean | undefined;
+  writeError?: string | undefined;
+}
+
+export interface GroupIdea {
+  name: string;
+  description: string;
+}
+
+export interface BasisOption {
+  title: string;
+  why: string;
+  groups: GroupIdea[];
+}
+
+export interface Recommendation {
+  verdict: 'clean' | 'mixed' | 'poor';
+  message: string;
+  options: BasisOption[];
+  outliers: { key: string; reason: string }[];
+}
+
+export interface BasisCheck {
+  text: string;
+  verdict: 'yes' | 'partly' | 'no';
+  message: string;
+  groups: GroupIdea[];
+}
+
+export interface Group extends GroupIdea {
+  id: string;
+  playlistId?: string | undefined;
+  playlistUrl?: string | undefined;
+}
+
+export interface Plan {
+  title: string;
+  groups: Group[];
+}
+
+export type SplitStatus =
+  | 'researching'
+  | 'choosing'
+  | 'checking'
+  | 'assigning'
+  | 'review'
+  | 'writing'
+  | 'paused'
+  | 'failed'
+  | 'done';
+
+export interface Progress {
+  label: string;
+  done: number;
+  total: number;
+}
+
+export interface SplitView {
+  id: string;
+  service: ServiceName;
+  playlistName: string;
+  playlistUrl: string;
+  status: SplitStatus;
+  /** The error or pause message for the user. */
+  message?: string | undefined;
+  /** True if the user must connect the account again. */
+  reconnect?: boolean | undefined;
+  /** When a paused split continues (milliseconds). */
+  resumeAt?: number | undefined;
+  progress?: Progress | undefined;
+  /** Information that does not stop the split. */
+  notice?: string | undefined;
+  duplicates: number;
+  songs: Song[];
+  recommendation?: Recommendation | undefined;
+  basisCheck?: BasisCheck | undefined;
+  plan?: Plan | undefined;
+}
+
+export interface SplitListItem {
+  id: string;
+  service: ServiceName;
+  playlistName: string;
+  status: SplitStatus;
+  songCount: number;
+  updatedAt: number;
+}
+
+export interface AccountView {
+  service: ServiceName;
+  name: string;
+  image?: string | undefined;
+}
+
+export interface MeView {
+  accounts: AccountView[];
+  /** The services that have a client ID and a secret in the server settings. */
+  available: ServiceName[];
+  aiReady: boolean;
+}
+
+/** True if a person must decide where this song goes. */
+export function needsDecision(song: Song): boolean {
+  if (song.problem === 'unavailable') return false;
+  const a = song.assignment;
+  if (!a) return true;
+  if (a.by === 'user') return false;
+  return a.groupId === null || a.confidence < CONFIDENCE_LIMIT;
+}

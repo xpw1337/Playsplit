@@ -23,3 +23,6 @@ Thumbs.db
 *.js.map
 *.d.ts
 *.d.ts.map
+
+# Local database
+data/

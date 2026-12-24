@@ -1,24 +1,32 @@
 {
   "name": "playsplit",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
-  "main": "index.js",
   "scripts": {
-    "dev": "vite",
+    "dev": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env --watch-path=server --watch-path=shared server/main.ts --dev",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env server/main.ts",
+    "typecheck": "tsc",
+    "test": "node --disable-warning=ExperimentalWarning --test \"test/**/*.test.ts\""
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC",
-  "description": "",
+  "description": "Split a YouTube or Spotify playlist into smaller playlists with AI",
   "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "typescript": "^5.9.3",
     "vite": "^7.3.1"
   },
   "dependencies": {
-    "@ai-sdk/google": "^3.0.29",
-    "ai": "^6.0.91",
-    "zod": "^4.3.6"
+    "@hono/node-server": "^2.2.0",
+    "hono": "^5.0.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.18"
   }
 }

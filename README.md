@@ -1,89 +1,115 @@
-# 🎶 Playsplit
+# Playsplit
 
-**Split a YouTube playlist into multiple playlists using AI.** Give it one playlist and a set of categories (or let Gemini suggest them), and Playsplit fetches all tracks, classifies each with [Google Gemini](https://ai.google.dev/), then creates new private playlists in your YouTube account and fills them.
+Playsplit splits one large YouTube or Spotify playlist into smaller playlists. An AI examines each song, recommends how to split the playlist, and puts each song in a sub-playlist. You approve the result. Then the app creates the new playlists in your account.
 
----
+## What it does
 
-## Features
+1. **Log in** with YouTube, Spotify or both (OAuth). You do not paste tokens.
+2. **Select a playlist** from the list of your playlists.
+3. **The app examines each song.** It looks in free music databases first. It searches the web only for the songs that are not clear. Each song gets a confidence value.
+4. **Select how to split.** Use one of the recommendations, or type your own idea. The AI tells you if your idea works for this playlist. It also tells you which items do not fit, for example a podcast or a deleted video.
+5. **Review.** If the confidence for a song is below 80%, you decide where it goes. You can also move songs and change the names.
+6. **Create.** The app creates private playlists and adds the songs. It does not change the original playlist.
 
-- **One playlist → many playlists** — Split by mood, genre, energy, or any labels you choose
-- **AI-powered classification** — [Gemini](https://ai.google.dev/) assigns each video to a single category from titles and descriptions
-- **Your categories or Gemini’s** — Enter comma-separated categories, or leave blank and approve/retry suggested ones
-- **Handles large playlists** — Paginates through the source playlist and batches classification calls
-- **Resilient to flakiness** — Retries when adding videos fails with “operation aborted” or timeouts
-- **Private by default** — New playlists are created as private
+## Set up
 
----
+You need Node.js 22.18 or later.
 
-## Prerequisites
+```bash
+git clone https://github.com/xpw1337/Playsplit.git
+cd Playsplit
+npm install
+cp .env.example .env
+```
 
-- **Node.js** 18+ (20.19+ or 22.12+ recommended for Vite)
-- **Google Cloud project** with:
-  - [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) enabled
-  - An **API key** (for reading playlist items)
-  - An **OAuth 2.0 client** (for creating playlists and adding videos under your account)
-- **Gemini API key** — [Get one here](https://aistudio.google.com/apikey)
+Then put your values in `.env`. You can start with only one of the two music services.
 
----
+### 1. APP_SECRET
 
-## Setup
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
 
-1. **Clone and install**
+### 2. YouTube
 
-   ```bash
-   git clone https://github.com/xpw1337/Playsplit.git
-   cd Playsplit
-   npm install
-   ```
+1. In the [Google Cloud Console](https://console.cloud.google.com/), create a project and enable **YouTube Data API v3**.
+2. Configure the OAuth consent screen. Select **External**, and keep the status **Testing**.
+3. Add the scope `https://www.googleapis.com/auth/youtube`.
+4. Add the Google account of each user to **Test users**.
+5. Create an **OAuth client ID** with the type **Web application** and this redirect URI:
+   `http://127.0.0.1:3000/auth/youtube/callback`
+6. Copy the client ID and the secret to `.env`.
 
-2. **YouTube Data API**
-   - In [Google Cloud Console](https://console.cloud.google.com/), enable **YouTube Data API v3** for your project.
-   - Create an **API key** (Credentials → Create credentials → API key).
-   - Create **OAuth 2.0** credentials (Desktop or Web). Use the OAuth playground or your app to sign in and get a temporary **Access Token** (you’ll paste it into Playsplit).
+In the status **Testing**, Google stops each login after 7 days. The app then asks you to connect the account again.
 
-3. **Gemini**
-   - Get an API key from [Google AI Studio](https://aistudio.google.com/apikey) and paste it into the app.
+### 3. Spotify
 
-4. **Run the app**
+1. In the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), create an app and select **Web API**. The app owner must have Spotify Premium.
+2. Add this redirect URI: `http://127.0.0.1:3000/auth/spotify/callback`. Spotify does not accept `localhost`.
+3. Add each user in **User Management**. The limit is the owner and five other users.
+4. Copy the client ID and the secret to `.env`.
 
-   ```bash
-   npm run dev
-   ```
+### 4. OpenRouter
 
-   Open the URL Vite prints (e.g. `http://localhost:5173`).
+Make a key at [openrouter.ai/keys](https://openrouter.ai/keys) and add some credit. The app uses OpenRouter for the AI model and for the web search.
 
----
+### 5. Optional values
 
-## Usage
+- `MUSICBRAINZ_CONTACT`: MusicBrainz asks each app for a contact address. Set this value if you use the app frequently.
+- `LASTFM_API_KEY`: a free key that adds mood and genre tags. More songs then get a high confidence value without a web search.
 
-1. **Credentials** — Enter your YouTube API key, Gemini API key, and a current YouTube OAuth Access Token.
-2. **Source playlist** — Paste the playlist URL or ID (e.g. `https://www.youtube.com/playlist?list=PLxxxx` or `PLxxxx`).
-3. **Categories** — Either:
-   - Type comma-separated categories (e.g. `Chill, Workout, Focus`), or  
-   - Leave blank to get Gemini-suggested categories, then **Approve & Continue** or **Reject & Retry**.
-4. **Split Playlist** — The app fetches all items, classifies them in batches, creates one new private playlist per category, and adds videos (with delays and retries to reduce rate limits and aborts).
+`.env.example` shows all values.
 
-New playlists appear in your YouTube account as **“Split: &lt;Category&gt;”**.
+## Run
 
----
+```bash
+npm run dev      # development, with automatic reload
+```
 
-## Scripts
+```bash
+npm run build    # production
+npm start
+```
 
-| Command        | Description                |
-|----------------|----------------------------|
-| `npm run dev`  | Start dev server (Vite)    |
-| `npm run build`| TypeScript + Vite build   |
-| `npm run preview` | Serve production build |
+Open http://127.0.0.1:3000.
 
----
+| Command | Function |
+|---|---|
+| `npm run dev` | Starts the app for development |
+| `npm run build` | Examines the types and builds the web page |
+| `npm start` | Starts the built app |
+| `npm test` | Runs the tests with simulated services |
 
-## Tech stack
+To use a different address, change `BASE_URL` and the two redirect URIs. If you put the app on a server, use HTTPS. The server listens on `127.0.0.1`; set `HOST` and `PORT` to change this.
 
-- **TypeScript** + **Vite**
-- **YouTube Data API v3** — `playlistItems.list`, `playlists.insert`, `playlistItems.insert`
-- **Google Gemini** — [Vercel AI SDK](https://sdk.vercel.ai/) + `@ai-sdk/google` + **Zod** for structured category output
+## Limits
 
----
+- **YouTube:** the default limit is 10,000 units each day for all users together. Each new playlist and each added song costs 50 units, thus approximately 200 songs each day. If the app reaches the limit, it saves the progress and continues after the reset. The server must run at that time.
+- **MusicBrainz:** one request each second, so the first split of a playlist with 100 songs takes some minutes. MusicBrainz is frequently busy, and the app must then ask again. For Spotify, this can take much longer. For YouTube, the app continues without the database after some attempts. The app keeps the results for 30 days.
+- **Web search:** a maximum of 150 songs in each split (`WEB_SEARCH_LIMIT`).
+- **Users:** any person who can open the app and log in uses your OpenRouter credit. The Google test user list and the Spotify user list control who can log in.
+
+## Spotify and AI
+
+The [Spotify Developer Policy](https://developer.spotify.com/policy) does not permit Spotify content in an AI model. Playsplit thus finds each Spotify song in MusicBrainz, and sends only the MusicBrainz and Last.fm data to the AI. A song that is not in MusicBrainz goes to your manual list. [`server/research/evidence.ts`](server/research/evidence.ts) applies this rule, and a test examines it.
+
+This decreases the policy risk, but Spotify did not confirm that it is sufficient. The policy has other rules too. For example, it asks for a privacy policy for your users, and it limits products that combine Spotify with content from a different service. Read the policy before you give the app to other persons.
+
+## Data
+
+The app keeps its data in `data/playsplit.db` on your server. The login tokens are encrypted with `APP_SECRET`. **Disconnect** deletes the login and the splits of that account from the app.
+
+## Code
+
+| Folder | Content |
+|---|---|
+| `server/accounts.ts` | Login, sessions and tokens |
+| `server/services/` | YouTube and Spotify |
+| `server/research/` | Song research and confidence values |
+| `server/ai/` | OpenRouter and the AI instructions |
+| `server/splits/` | The steps of a split: recommend, assign, write |
+| `web/` | The web page (React) |
+| `test/` | Tests and simulated services |
 
 ## License
 
