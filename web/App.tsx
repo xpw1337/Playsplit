@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { MeView, ServiceName } from '../shared/types.ts';
-import { post, SERVICE, useAction, useLoad } from './api.ts';
+import { post, useAction, useLoad } from './api.ts';
 import { Home } from './Home.tsx';
+import { Run } from './Shelf.tsx';
 import { SplitPage } from './SplitPage.tsx';
+import { groupStyle, Logo, SERVICE, ServiceIcon } from './ui.tsx';
 
 const LOGIN_ERRORS: Record<string, string> = {
   not_configured: 'This service has no client ID and secret in the server settings. Refer to the README file.',
@@ -42,90 +44,110 @@ export function App() {
   const loginError = useLoginError();
   const splitId = /^#\/split\/([\w-]+)$/.exec(hash)?.[1];
 
-  if (me.error) return <main className="page narrow"><p className="note bad" role="alert">{me.error.message}</p></main>;
+  if (me.error) return <main className="page"><p className="note bad" role="alert">{me.error.message}</p></main>;
   if (!me.data) return null;
   const loggedIn = me.data.accounts.length > 0;
 
   return (
     <>
-      {loggedIn && <TopBar me={me.data} reload={me.reload} />}
-      <main className={loggedIn ? 'page' : 'page narrow'}>
+      <header className="topbar">
+        <Logo />
+        {loggedIn && <Accounts me={me.data} reload={me.reload} />}
+      </header>
+      <main className="page">
         {loginError.text && (
           <p className="note bad" role="alert">
             {loginError.text} <button className="link" onClick={loginError.clear}>Close</button>
           </p>
         )}
         {loggedIn && !me.data.aiReady && (
-          <p className="note warn">The server has no OPENROUTER_API_KEY. You can see your playlists, but you cannot split them.</p>
+          <p className="note">The server has no OPENROUTER_API_KEY. You can see your playlists, but you cannot split them.</p>
         )}
-        {!loggedIn ? <Login me={me.data} /> : splitId ? <SplitPage key={splitId} id={splitId} /> : <Home key={me.data.accounts.map((a) => a.service).join()} me={me.data} />}
+        {!loggedIn ? <Login me={me.data} />
+          : splitId ? <SplitPage key={splitId} id={splitId} />
+          : <Home key={me.data.accounts.map((a) => a.service).join()} me={me.data} />}
       </main>
     </>
   );
 }
 
 const ALL: ServiceName[] = ['youtube', 'spotify'];
+const EXAMPLE = [['High energy', 20], ['Feel good', 12], ['Late night', 14], ['Slow and sad', 8]] as const;
+/** The order of the example songs before the split. The numbers are the sub-playlists. */
+const MIXED = '320023010220002332011301200131102220311000232102002101'.split('').map(Number);
 
 function Login({ me }: { me: MeView }) {
   return (
     <section className="login">
-      <div className="strip big" aria-hidden="true">
-        {Array.from({ length: 42 }, (_, i) => (
-          <span key={i} className="bar" style={{ background: `var(--group-${Math.floor(i / 14) + 1})`, marginLeft: i > 0 && i % 14 === 0 ? 22 : undefined }} />
-        ))}
+      <div>
+        <h1>Split one big playlist into smaller ones</h1>
+        <p className="lead">
+          Playsplit checks each song, suggests how to split the playlist, and creates the new playlists in your account.
+          You approve everything first. Your original playlist does not change.
+        </p>
+        <div className="logins">
+          {ALL.map((service) =>
+            me.available.includes(service) ? (
+              <a key={service} className="button" href={`/auth/${service}/start`}>
+                <ServiceIcon service={service} />Log in with {SERVICE[service]}
+              </a>
+            ) : (
+              <p key={service} className="muted">{SERVICE[service]} is not available. The server settings have no client ID for it.</p>
+            ))}
+        </div>
+        <p className="muted">You can connect the other service later.</p>
       </div>
-      <h1>One large playlist becomes several good ones.</h1>
-      <p className="lead">
-        Playsplit examines each song, recommends how to split the playlist, and creates the new playlists in your account.
-        It does not change your original playlist.
-      </p>
-      <div className="stack">
-        {ALL.map((service) =>
-          me.available.includes(service) ? (
-            <a key={service} className="button" href={`/auth/${service}/start`}>Log in with {SERVICE[service]}</a>
-          ) : (
-            <p key={service} className="muted">
-              {SERVICE[service]} is not available. The server settings have no client ID for it.
-            </p>
+      <figure className="example">
+        <figcaption>For example, <b>Everything I like</b> with 54 songs</figcaption>
+        <div className="shelf" aria-hidden="true">
+          <span className="run mixed">{MIXED.map((group, i) => <i key={i} style={groupStyle(group)} />)}</span>
+        </div>
+        <figcaption>becomes four playlists</figcaption>
+        <div className="shelf" aria-hidden="true">{EXAMPLE.map(([name, count], i) => <Run key={name} count={count} group={i} />)}</div>
+        <ul className="legend">
+          {EXAMPLE.map(([name, count], i) => (
+            <li key={name} style={groupStyle(i)}><i className="dot" />{name} <b>{count}</b></li>
           ))}
-      </div>
+        </ul>
+      </figure>
     </section>
   );
 }
 
-function TopBar({ me, reload }: { me: MeView; reload: () => Promise<void> }) {
+function Accounts({ me, reload }: { me: MeView; reload: () => Promise<void> }) {
   const { busy, error, run } = useAction();
+  const leave = (path: string) => void run(async () => {
+    await post(path);
+    await reload();
+    location.hash = '';
+  });
   const disconnect = (service: ServiceName) => {
     const name = SERVICE[service];
-    if (!confirm(`Disconnect ${name}? This deletes your ${name} login and your ${name} splits from Playsplit. The playlists in your ${name} account stay.`)) return;
-    void run(async () => {
-      await post(`/api/accounts/${service}/disconnect`);
-      await reload();
-      location.hash = '';
-    });
+    if (confirm(`Disconnect ${name}? This deletes your ${name} login and your ${name} splits from Playsplit. The playlists in your ${name} account stay.`)) {
+      leave(`/api/accounts/${service}/disconnect`);
+    }
   };
+  const missing = me.available.filter((s) => !me.accounts.some((a) => a.service === s));
   return (
-    <header className="topbar">
-      <a className="logo" href="#/">
-        <span aria-hidden="true"><i /><i /><i /></span>Playsplit
-      </a>
-      <nav aria-label="Accounts">
-        {me.accounts.map((a) => (
-          <span key={a.service} className="account">
-            <b>{SERVICE[a.service]}</b> {a.name}
-            <button className="link" disabled={busy} onClick={() => disconnect(a.service)}>Disconnect</button>
-          </span>
-        ))}
-        {me.available.filter((s) => !me.accounts.some((a) => a.service === s)).map((service) => (
-          <a key={service} className="button small quiet" href={`/auth/${service}/start`}>Connect {SERVICE[service]}</a>
-        ))}
-        <button className="button small quiet" disabled={busy} onClick={() => void run(async () => {
-          await post('/api/logout');
-          await reload();
-          location.hash = '';
-        })}>Log out</button>
-      </nav>
-      {error && <p className="note bad" role="alert">{error.message}</p>}
-    </header>
+    <nav aria-label="Accounts">
+      {missing.map((service) => (
+        <a key={service} className="connect" href={`/auth/${service}/start`}><ServiceIcon service={service} />Connect {SERVICE[service]}</a>
+      ))}
+      {/* The browser closes a popover with the Esc key or with a click outside. */}
+      <button className="button small" popoverTarget="accounts">Accounts</button>
+      <div id="accounts" popover="auto">
+        <ul>
+          {me.accounts.map((a) => (
+            <li key={a.service}>
+              <ServiceIcon service={a.service} />
+              <span className="grow">{a.name}</span>
+              <button className="link" disabled={busy} onClick={() => disconnect(a.service)}>Disconnect</button>
+            </li>
+          ))}
+        </ul>
+        {error && <p className="note bad" role="alert">{error.message}</p>}
+        <button className="button small" disabled={busy} onClick={() => leave('/api/logout')}>Log out</button>
+      </div>
+    </nav>
   );
 }

@@ -94,12 +94,12 @@ export class Runner {
     research: async (split) => {
       const report = this.#reporter(split);
       if (!split.loaded) {
-        report('Read the playlist', 0, 0);
+        report('Reading the playlist', 0, 0);
         await this.#load(split);
       }
       const failures = await researchSongs(split.service, split.songs, this.#tools, report);
       split.notice = describeFailures(failures);
-      report('Prepare the recommendations', 0, 0);
+      report('Looking for good ways to split', 0, 0);
       split.recommendation = await recommend(split.service, split.songs, this.#tools.ai);
       split.status = 'choosing';
     },
@@ -112,7 +112,7 @@ export class Runner {
     assign: async (split) => {
       const report = this.#reporter(split);
       await assignSongs(split.service, split.songs, split.plan!, this.#tools.ai, (done, total) =>
-        report('Put each song in a sub-playlist', done, total));
+        report('Sorting the songs', done, total));
       split.status = 'review';
     },
 

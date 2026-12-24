@@ -8,7 +8,7 @@ Playsplit splits one large YouTube or Spotify playlist into smaller playlists. A
 2. **Select a playlist** from the list of your playlists.
 3. **The app examines each song.** It looks in free music databases first. It searches the web only for the songs that are not clear. Each song gets a confidence value.
 4. **Select how to split.** Use one of the recommendations, or type your own idea. The AI tells you if your idea works for this playlist. It also tells you which items do not fit, for example a podcast or a deleted video.
-5. **Review.** If the confidence for a song is below 80%, you decide where it goes. You can also move songs and change the names.
+5. **Review.** If the confidence for a song is below 80%, you decide where it goes. The best guess is already selected, so you change only what is wrong. For each song you can see why it is in a sub-playlist, move it, and undo the last change.
 6. **Create.** The app creates private playlists and adds the songs. It does not change the original playlist.
 
 ## Set up
@@ -113,6 +113,12 @@ The app keeps its data in `data/playsplit.db` on your server. The login tokens a
 | `server/splits/` | The steps of a split: recommend, assign, write |
 | `web/` | The web page (React) |
 | `test/` | Tests and simulated services |
+
+## Design rules
+
+- A strong color always means a sub-playlist. Yellow always means "your turn": the next step, or a song that needs a decision.
+- All functions work with the keyboard. Press `/` to go to the search field.
+- The page supports phones, and light and dark mode.
 
 ## License
 

@@ -63,7 +63,7 @@ function setup(env: Record<string, string> = {}) {
     await call(`/api/splits/${id}/choose`, { option: 0 });
     const review = await waitFor(id, 'review');
     const keys = review.songs.filter(needsDecision).map((s) => s.key);
-    await call(`/api/splits/${id}/assign`, { keys, groupId: null });
+    await call(`/api/splits/${id}/assign`, { choices: keys.map((key) => ({ key, groupId: null })) });
     return id;
   };
   return { world, db, config, options, server, request, call, login, waitFor, start, untilReady, cookie: () => cookie };
@@ -102,8 +102,9 @@ test('YouTube: the full flow from the login to the new playlists', async () => {
 
   // The app does not write before the user decides about all songs.
   assert.equal((await t.request(`/api/splits/${split.id}/write`, {})).status, 409);
-  await t.call(`/api/splits/${split.id}/assign`, { keys: [open[0]!.key], groupId: 'g2' });
-  await t.call(`/api/splits/${split.id}/assign`, { keys: [open[1]!.key], groupId: null });
+  await t.call(`/api/splits/${split.id}/assign`, {
+    choices: [{ key: open[0]!.key, groupId: 'g2' }, { key: open[1]!.key, groupId: null }],
+  });
   await t.call(`/api/splits/${split.id}/rename`, { groupId: 'g3', name: '  Late <night> jazz ' });
   await t.call(`/api/splits/${split.id}/write`, {});
   const done = await t.waitFor(split.id, 'done');
@@ -311,6 +312,40 @@ test('a busy music database stops a Spotify split, and the retry completes it', 
   const split = await t.waitFor(id, 'choosing');
   assert.equal(split.songs.filter((s) => s.profile).length, 5);
   assert.equal(split.notice, undefined);
+});
+
+test('review: undo, and a check for two equal names', async () => {
+  const t = setup();
+  await t.login('youtube');
+  const { id } = await t.start('youtube');
+  await t.call(`/api/splits/${id}/choose`, { option: 0 });
+  const before = await t.waitFor(id, 'review');
+  assert.equal(before.canUndo, false);
+
+  const choices = before.songs.filter((s) => s.problem !== 'unavailable').map((s) => ({ key: s.key, groupId: 'g1' }));
+  const moved: SplitView = await t.call(`/api/splits/${id}/assign`, { choices });
+  assert.equal(moved.songs.filter((s) => s.assignment?.groupId === 'g1').length, 8);
+  assert.equal(moved.canUndo, true);
+  const undone: SplitView = await t.call(`/api/splits/${id}/undo`, {});
+  assert.deepEqual(undone.songs, before.songs);
+  assert.equal(undone.canUndo, false);
+
+  const wrong = await t.request(`/api/splits/${id}/assign`, { choices: [{ key: 's1', groupId: 'g9' }] });
+  assert.equal(wrong.status, 400);
+  const twice = await t.request(`/api/splits/${id}/rename`, { groupId: 'g1', name: ' jazz ' });
+  assert.equal(twice.status, 409);
+  await t.call(`/api/splits/${id}/rename`, { groupId: 'g3', name: 'JAZZ' });
+});
+
+test('the split list shows the basis and the sizes, and the song names are clean', async () => {
+  const t = setup();
+  await t.login('youtube');
+  const id = await t.untilReady('youtube');
+  const [item] = await t.call('/api/splits');
+  assert.deepEqual([item.playlistId, item.basis, item.sizes], ['PLsource', 'By genre', [3, 2, 1]]);
+  const { songs } = await t.call(`/api/splits/${id}`);
+  assert.deepEqual([songs[0].title, songs[0].artist], ['Bohemian Rhapsody', 'Queen']);
+  assert.deepEqual([songs[5].title, songs[5].artist], ['Garden Lights', 'Small Band']);
 });
 
 const LASTFM = { LASTFM_API_KEY: 'lastfm-key' };

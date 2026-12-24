@@ -91,3 +91,13 @@ export function guessSongs(videoTitle: string, channel: string): SongGuess[] {
     .trim();
   return artist ? [{ title, artist }] : [];
 }
+
+/** The clean song name and artist of a YouTube video, for the web page. */
+export function displayName(videoTitle: string, channel: string, open?: SongGuess): SongGuess {
+  if (open) return { title: open.title, artist: open.artist };
+  const guesses = guessSongs(videoTitle, channel);
+  const owner = channel.replace(/ - Topic$|VEVO$/, '');
+  // Remove the artist from the title only if the name of the channel confirms it.
+  const confirmed = guesses.find((g) => artistSimilarity(g.artist, owner) > 0.7);
+  return confirmed ? { title: confirmed.title, artist: confirmed.artist } : { title: cleanTitle(videoTitle), artist: owner };
+}

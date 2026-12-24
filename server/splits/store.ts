@@ -1,8 +1,9 @@
-import type { ServiceName, Song, Source, SplitListItem, SplitView } from '../../shared/types.ts';
+import type { Assignment, PlaylistSummary, Song, Source, SplitListItem, SplitView } from '../../shared/types.ts';
 import type { AccountRef } from '../accounts.ts';
 import { randomId } from '../crypto.ts';
 import type { Db } from '../db.ts';
 import type { OpenSong } from '../research/openMusic.ts';
+import { displayName } from '../research/text.ts';
 import type { Track } from '../services/types.ts';
 
 /** A song with the data that stays on the server. */
@@ -15,7 +16,7 @@ export interface StoredSong extends Song {
 
 export type Step = 'research' | 'check' | 'assign' | 'write';
 
-export interface Split extends Omit<SplitView, 'songs'> {
+export interface Split extends Omit<SplitView, 'songs' | 'canUndo'> {
   externalId: string;
   playlistId: string;
   /** The step that runs now, or that runs again after a pause or an error. */
@@ -24,6 +25,8 @@ export interface Split extends Omit<SplitView, 'songs'> {
   /** The ID of the group for which the app creates a playlist at this moment. */
   creating?: string | undefined;
   songs: StoredSong[];
+  /** The assignments before the last change in the review. */
+  undo?: { key: string; assignment?: Assignment | undefined }[] | undefined;
 }
 
 /** The user deleted the split while a step was in progress. */
@@ -36,7 +39,7 @@ export class SplitStore {
     this.#db = db;
   }
 
-  create(ref: AccountRef, playlist: { id: string; name: string; url: string }): Split {
+  create(ref: AccountRef, playlist: PlaylistSummary): Split {
     const split: Split = {
       id: randomId(12),
       service: ref.service,
@@ -44,6 +47,7 @@ export class SplitStore {
       playlistId: playlist.id,
       playlistName: playlist.name,
       playlistUrl: playlist.url,
+      playlistImage: playlist.image,
       status: 'researching',
       step: 'research',
       loaded: false,
@@ -74,20 +78,23 @@ export class SplitStore {
 
   list(ref: AccountRef): SplitListItem[] {
     return this.#db
-      .prepare(`
-        SELECT id, status, updated_at, json_extract(doc, '$.playlistName') AS name,
-          json_array_length(doc, '$.songs') AS songs
-        FROM splits WHERE service = ? AND external_id = ? ORDER BY updated_at DESC LIMIT 30
-      `)
+      .prepare('SELECT doc, updated_at FROM splits WHERE service = ? AND external_id = ? ORDER BY updated_at DESC LIMIT 30')
       .all(ref.service, ref.externalId)
-      .map((row) => ({
-        id: row['id'] as string,
-        service: ref.service as ServiceName,
-        playlistName: row['name'] as string,
-        status: row['status'] as SplitListItem['status'],
-        songCount: row['songs'] as number,
-        updatedAt: row['updated_at'] as number,
-      }));
+      .map((row) => {
+        const split = JSON.parse(row['doc'] as string) as Split;
+        return {
+          id: split.id,
+          service: split.service,
+          playlistId: split.playlistId,
+          playlistName: split.playlistName,
+          playlistImage: split.playlistImage,
+          status: split.status,
+          basis: split.plan?.title,
+          sizes: (split.plan?.groups ?? []).map((g) =>
+            split.songs.filter((song) => song.assignment?.groupId === g.id).length),
+          updatedAt: row['updated_at'] as number,
+        };
+      });
   }
 
   idsWithStatus(...statuses: SplitView['status'][]): string[] {
@@ -100,9 +107,12 @@ export class SplitStore {
 
 /** Removes the data that the web page does not need. */
 export function toView(split: Split): SplitView {
-  const { externalId: _a, playlistId: _b, step: _c, loaded: _d, creating: _e, songs, ...view } = split;
+  const { externalId: _a, playlistId: _b, step: _c, loaded: _d, creating: _e, undo, songs, ...view } = split;
   return {
     ...view,
-    songs: songs.map(({ track: _t, open: _o, webNotes: _n, webSources: _s, ...song }) => song),
+    canUndo: undo !== undefined,
+    songs: songs.map(({ track, open, webNotes: _n, webSources: _s, ...song }) =>
+      // YouTube titles contain the artist and texts such as "(Official Video)".
+      split.service === 'youtube' ? { ...song, ...displayName(track.title, track.youtube?.channel ?? track.artist, open) } : song),
   };
 }

@@ -76,7 +76,7 @@ Recommend how to split it into sub-playlists.
 
 Return:
 - verdict: "clean" if the playlist splits well, "mixed" if a split is possible but some songs will not fit, "poor" if no split is useful (for example, all songs are almost the same, or the items have no relation).
-- message: 1 to 3 sentences to the user about how well this playlist splits. If there is a problem, say exactly what it is.
+- message: 1 or 2 sentences to the user. The app already shows the verdict, so do not repeat it. Say what is in this playlist, and if there is a problem, say exactly what it is.
 - options: 2 to 4 different ways to split the playlist, the best first. If the verdict is "poor", give only options that still have value, or an empty list.
   - title: the basis of the split, for example "By mood" or "By decade".
   - why: one sentence that says why this basis suits these songs.
@@ -129,7 +129,7 @@ Return for each song:
 - key: the same key as in the data.
 - group: the id of the best group, or "none" if no group fits.
 - confidence: 0 to 1. This is your confidence that a person who knows the song agrees with the group. Use less than 0.8 if two groups fit equally well, or if the description of the song does not give a clear answer.
-- reason: 12 words or less.
+- reason: 14 words or less. Give the fact about this song that decides it, for example its tempo, sound, subject or year. Do not write only that it fits, and do not repeat the name of the group.
 
 Return each song one time. ${DATA_RULE}
 ${STYLE_RULE}`;

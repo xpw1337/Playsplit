@@ -225,26 +225,38 @@ export function createApp(config: Config, db: Db, options: AppOptions = {}) {
     const split = requireSplit(c, 'review');
     split.status = 'choosing';
     split.plan = undefined;
+    split.undo = undefined;
     for (const song of split.songs) song.assignment = undefined;
     store.save(split);
     return c.json(toView(split));
   });
 
-  /** The user moves songs. groupId null means: leave the song out. */
+  /** The user decides about one or more songs. */
   app.post('/api/splits/:id/assign', async (c) => {
     const body = await readBody(c, z.object({
-      keys: z.array(z.string()).min(1).max(10_000),
-      groupId: z.string().nullable(),
+      choices: z.array(z.object({ key: z.string(), groupId: z.string().nullable() })).min(1).max(10_000),
     }));
     const split = requireSplit(c, 'review');
-    if (body.groupId !== null && !split.plan!.groups.some((g) => g.id === body.groupId)) {
+    const groups = new Set(split.plan!.groups.map((g) => g.id));
+    if (body.choices.some((choice) => choice.groupId !== null && !groups.has(choice.groupId))) {
       throw new UserError(400, 'There is no such sub-playlist.');
     }
-    const keys = new Set(body.keys);
-    for (const song of split.songs) {
-      if (!keys.has(song.key) || song.problem === 'unavailable') continue;
-      song.assignment = { groupId: body.groupId, confidence: 1, reason: 'You selected this.', by: 'user' };
+    const choices = new Map(body.choices.map((choice) => [choice.key, choice.groupId]));
+    const songs = split.songs.filter((song) => choices.has(song.key) && song.problem !== 'unavailable');
+    split.undo = songs.map((song) => ({ key: song.key, assignment: song.assignment }));
+    for (const song of songs) {
+      song.assignment = { groupId: choices.get(song.key)!, confidence: 1, reason: 'You selected this.', by: 'user' };
     }
+    store.save(split);
+    return c.json(toView(split));
+  });
+
+  /** Cancels the last change of the user in the review. */
+  app.post('/api/splits/:id/undo', (c) => {
+    const split = requireSplit(c, 'review');
+    const before = new Map(split.undo?.map((u) => [u.key, u.assignment]));
+    for (const song of split.songs) if (before.has(song.key)) song.assignment = before.get(song.key);
+    split.undo = undefined;
     store.save(split);
     return c.json(toView(split));
   });
@@ -255,6 +267,9 @@ export function createApp(config: Config, db: Db, options: AppOptions = {}) {
     const group = split.plan!.groups.find((g) => g.id === body.groupId);
     const name = cleanName(body.name);
     if (!group || !name) throw new UserError(400, 'Type a name for the sub-playlist.');
+    if (split.plan!.groups.some((g) => g !== group && g.name.toLowerCase() === name.toLowerCase())) {
+      throw new UserError(409, `There is already a sub-playlist with the name "${name}".`);
+    }
     group.name = name;
     store.save(split);
     return c.json(toView(split));
@@ -267,6 +282,7 @@ export function createApp(config: Config, db: Db, options: AppOptions = {}) {
     if (!split.songs.some((s) => s.assignment?.groupId && s.problem !== 'unavailable')) {
       throw new UserError(409, 'All sub-playlists are empty.');
     }
+    split.undo = undefined;
     runner.start(split, 'write');
     return c.json({});
   });

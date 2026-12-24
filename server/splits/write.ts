@@ -60,7 +60,7 @@ export async function writePlaylists(split: Split, tools: WriteTools): Promise<v
         const missing = songsOf(split, group).filter((s) => !s.written && !s.writeError);
         for (let i = 0; i < missing.length; i += service.maxBatch) {
           await addBatch(missing.slice(i, i + service.maxBatch));
-          save(`Add songs to "${group.name}"`);
+          save(`Adding songs to "${group.name}"`);
           attempt = 0;
         }
         break;
@@ -103,7 +103,7 @@ async function createPlaylist(
   const ref: AccountRef = { service: split.service, externalId: split.externalId };
   const service = services[split.service];
   const marker = `[${split.id}-${group.id}]`;
-  const label = `Create "${group.name}"`;
+  const label = `Creating "${group.name}"`;
 
   for (let attempt = 0; ; attempt++) {
     try {

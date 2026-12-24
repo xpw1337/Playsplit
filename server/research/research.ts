@@ -1,4 +1,4 @@
-import { CONFIDENCE_LIMIT, type ServiceName, type SongProfile, type Source } from '../../shared/types.ts';
+import { CONFIDENCE_LIMIT, FIND_LABEL, type ServiceName, type SongProfile, type Source } from '../../shared/types.ts';
 import { inBatches, type OpenRouter } from '../ai/openrouter.ts';
 import { profilePrompt, profileSchema, searchQuestion } from '../ai/prompts.ts';
 import type { Cache } from '../db.ts';
@@ -40,12 +40,11 @@ export async function researchSongs(
   const open = songs.filter((song) => !song.problem && !song.profile);
 
   // Step 1: the free music databases.
-  const findLabel = 'Find each song in the open music databases';
   const failures: ResearchFailures = { database: 0, search: 0 };
   let found = 0;
   let inSequence = 0;
   const maxFailures = tools.openMusic.hasSecondSource ? Infinity : MAX_FAILURES;
-  report(findLabel, 0, open.length);
+  report(FIND_LABEL, 0, open.length);
   await forEachLimit(open, 6, async (song) => {
     if (song.open === undefined && inSequence < maxFailures) {
       try {
@@ -61,7 +60,7 @@ export async function researchSongs(
     } else if (song.open === undefined) {
       failures.database++;
     }
-    report(findLabel, ++found, open.length);
+    report(FIND_LABEL, ++found, open.length);
   });
   if (service === 'spotify') for (const song of open) if (!song.open) song.problem = 'no_match';
 
@@ -74,14 +73,14 @@ export async function researchSongs(
 
   // Step 2: the AI reads the evidence and says how confident it is.
   const toProfile = open.filter((song) => !song.problem && !song.profile);
-  await profileSongs(service, toProfile, tools.ai, (done) => report('Examine the nature of each song', done, toProfile.length));
+  await profileSongs(service, toProfile, tools.ai, (done) => report('Working out what each song is about', done, toProfile.length));
 
   // Step 3: a web search, only for the songs that the AI does not understand well.
   const unclear = toProfile
     .filter((song) => song.profile && isUnclear(song.profile))
     .slice(0, tools.webSearchLimit);
   let searched = 0;
-  const label = 'Search the web for the songs that are not clear';
+  const label = 'Searching the web for the songs that are not clear';
   report(label, 0, unclear.length);
   await forEachLimit(unclear, 4, async (song) => {
     const name = safeName(service, song);
@@ -101,7 +100,7 @@ export async function researchSongs(
   });
   const improved = unclear.filter((song) => song.webNotes);
   await profileSongs(service, improved, tools.ai, (done) =>
-    report('Examine the web search results', done, improved.length));
+    report('Reading the web search results', done, improved.length));
 
   for (const song of toProfile) {
     if (!song.profile) song.problem = 'not_analyzed';

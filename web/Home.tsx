@@ -1,121 +1,190 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { MeView, PlaylistSummary, ServiceName, SplitListItem, SplitStatus } from '../shared/types.ts';
-import { plural, post, SERVICE, useAction, useLoad } from './api.ts';
+import { get, post, useAction, useLoad, type RequestError } from './api.ts';
+import { Run } from './Shelf.tsx';
+import { Cover, plural, SERVICE, ServiceIcon, shortDate, useSlashKey } from './ui.tsx';
 
 const STATUS: Record<SplitStatus, string> = {
-  researching: 'The app examines the songs',
-  choosing: 'Select how to split',
-  checking: 'The AI examines your idea',
-  assigning: 'The app sorts the songs',
-  review: 'Ready for your review',
-  writing: 'The app creates the playlists',
+  researching: 'Checking the songs',
+  choosing: 'Continue: choose a split',
+  checking: 'Checking your idea',
+  assigning: 'Sorting the songs',
+  review: 'Continue: review the songs',
+  writing: 'Creating the playlists',
   paused: 'Paused',
   failed: 'Stopped with an error',
-  done: 'Complete',
+  done: 'Done',
 };
+const RUNNING: SplitStatus[] = ['researching', 'checking', 'assigning', 'writing'];
+const YOUR_TURN: SplitStatus[] = ['choosing', 'review', 'failed'];
 
 export function Home({ me }: { me: MeView }) {
-  const connected = me.accounts.map((a) => a.service);
-  const [selected, setSelected] = useState<ServiceName>(connected[0]!);
-  const service = connected.includes(selected) ? selected : connected[0]!;
+  const splits = useLoad<SplitListItem[]>('/api/splits', (list) => list.some((s) => RUNNING.includes(s.status)), 4000);
+  // On a narrow screen, unfinished splits go above the playlists.
+  const unfinished = splits.data?.some((s) => s.status !== 'done');
   return (
-    <>
-      <Splits />
-      <section>
-        <div className="heading">
-          <h1>Select a playlist to split</h1>
-          {connected.length > 1 && (
-            <div className="tabs" role="group" aria-label="Music service">
-              {connected.map((s) => (
-                <button key={s} aria-pressed={s === service} onClick={() => setSelected(s)}>{SERVICE[s]}</button>
-              ))}
-            </div>
-          )}
-        </div>
-        <Playlists key={service} service={service} aiReady={me.aiReady} />
-      </section>
-    </>
+    <div className="home" data-splits={Boolean(splits.data?.length) || undefined} data-unfinished={unfinished || undefined}>
+      <Playlists me={me} splits={splits.data ?? []} />
+      {splits.data && splits.data.length > 0 && <Splits splits={splits.data} reload={splits.reload} />}
+    </div>
   );
 }
 
-function Splits() {
-  const splits = useLoad<SplitListItem[]>('/api/splits');
+// --- The splits of this user ---
+
+function Splits({ splits, reload }: { splits: SplitListItem[]; reload: () => Promise<void> }) {
   const { busy, error, run } = useAction();
-  if (!splits.data?.length) return null;
   const remove = (split: SplitListItem) => {
     if (!confirm(`Remove the split of "${split.playlistName}" from this list? The playlists in your account stay.`)) return;
     void run(async () => {
       await post(`/api/splits/${split.id}/delete`);
-      await splits.reload();
+      await reload();
     });
   };
   return (
-    <section>
+    <aside>
       <h2>Your splits</h2>
       {error && <p className="note bad" role="alert">{error.message}</p>}
-      <ul className="rows">
-        {splits.data.map((s) => (
+      <ul className="splits">
+        {splits.map((s) => (
           <li key={s.id}>
-            <a className="grow" href={`#/split/${s.id}`}><b>{s.playlistName}</b></a>
-            <span className="muted">{SERVICE[s.service]}, {plural(s.songCount, 'song')}</span>
-            <span className={`badge ${s.status}`}>{STATUS[s.status]}</span>
-            <button className="link" disabled={busy || s.status === 'writing'} onClick={() => remove(s)}>Remove</button>
+            {/* The link covers the full card, so a click at any position works. */}
+            <a className="cardlink" href={`#/split/${s.id}`}>{s.playlistName}</a>
+            <p className="muted">{[s.basis, shortDate(s.updatedAt)].filter(Boolean).join(', ')}</p>
+            {s.sizes.some(Boolean) && <div className="shelf mini" aria-hidden="true">{s.sizes.map((n, i) => <Run key={i} count={n} group={i} />)}</div>}
+            <p className="split-end">
+              <span className={YOUR_TURN.includes(s.status) ? 'tag turn' : 'tag'}>{STATUS[s.status]}</span>
+              <button className="link" disabled={busy || s.status === 'writing'} aria-label={`Remove the split of ${s.playlistName}`}
+                onClick={() => remove(s)}>Remove</button>
+            </p>
           </li>
         ))}
       </ul>
-    </section>
+    </aside>
   );
 }
 
-function Playlists({ service, aiReady }: { service: ServiceName; aiReady: boolean }) {
-  const playlists = useLoad<PlaylistSummary[]>(`/api/playlists/${service}`);
+// --- The playlists of all connected services ---
+
+interface Entry extends PlaylistSummary {
+  service: ServiceName;
+}
+
+/** Loads the playlists of all services. An error of one service does not hide the others. */
+function usePlaylists(services: ServiceName[]) {
+  const [lists, setLists] = useState<Partial<Record<ServiceName, Entry[]>>>({});
+  const [errors, setErrors] = useState<Partial<Record<ServiceName, RequestError>>>({});
+  const load = async (service: ServiceName) => {
+    setErrors((e) => ({ ...e, [service]: undefined }));
+    try {
+      const list = await get<PlaylistSummary[]>(`/api/playlists/${service}`);
+      setLists((l) => ({ ...l, [service]: list.map((p) => ({ ...p, service })) }));
+    } catch (cause) {
+      setErrors((e) => ({ ...e, [service]: cause as RequestError }));
+    }
+  };
+  useEffect(() => services.forEach((s) => void load(s)), [services.join()]);
+  return { lists, errors, load };
+}
+
+const ORDER = {
+  service: { label: 'Default order', compare: undefined },
+  name: { label: 'By name', compare: (a: Entry, b: Entry) => a.name.localeCompare(b.name) },
+  size: { label: 'Most songs', compare: (a: Entry, b: Entry) => b.songCount - a.songCount },
+};
+
+function Playlists({ me, splits }: { me: MeView; splits: SplitListItem[] }) {
+  const services = me.accounts.map((a) => a.service);
+  const { lists, errors, load } = usePlaylists(services);
   const { busy, error, run } = useAction();
-  const [filter, setFilter] = useState('');
+  const [show, setShow] = useState<ServiceName | 'all'>('all');
+  const [text, setText] = useState('');
+  const [order, setOrder] = useState<keyof typeof ORDER>('service');
+  const field = useRef<HTMLInputElement>(null);
+  useSlashKey(field);
 
-  const problem = error ?? playlists.error;
-  if (problem?.reconnect) {
-    return (
-      <p className="note bad" role="alert">
-        {problem.message} <a className="button small" href={`/auth/${service}/start`}>Connect {SERVICE[service]}</a>
-      </p>
-    );
-  }
-  if (playlists.error) {
-    return (
-      <p className="note bad" role="alert">
-        {playlists.error.message} <button className="link" onClick={() => void playlists.reload()}>Try again</button>
-      </p>
-    );
-  }
-  if (!playlists.data) return <p className="muted" role="status">Loading your {SERVICE[service]} playlists.</p>;
-  if (playlists.data.length === 0) return <p className="muted">This {SERVICE[service]} account has no playlists.</p>;
+  const all = services.flatMap((s) => (show === 'all' || show === s ? lists[s] ?? [] : []));
+  const found = all.filter((p) => p.name.toLowerCase().includes(text.trim().toLowerCase()));
+  const { compare } = ORDER[order];
+  const visible = compare ? [...found].sort(compare) : found;
+  const loading = services.filter((s) => !lists[s] && !errors[s]);
+  const splitOf = (p: Entry) => splits.find((s) => s.service === p.service && s.playlistId === p.id);
 
-  const text = filter.trim().toLowerCase();
-  const visible = playlists.data.filter((p) => p.name.toLowerCase().includes(text));
-  const start = (playlist: PlaylistSummary) => run(async () => {
-    const { id } = await post<{ id: string }>('/api/splits', { service, playlistId: playlist.id });
+  const start = (p: Entry) => void run(async () => {
+    const { id } = await post<{ id: string }>('/api/splits', { service: p.service, playlistId: p.id });
     location.hash = `#/split/${id}`;
   });
+  const only = visible.length === 1 && text.trim() && visible[0]!.songCount > 0 ? visible[0] : undefined;
+  const openOnly = () => {
+    if (!only) return;
+    const split = splitOf(only);
+    if (split) location.hash = `#/split/${split.id}`;
+    else if (me.aiReady && !busy) start(only);
+  };
 
   return (
-    <>
+    <section>
+      <h1>Which playlist do you want to split?</h1>
+      <form className="tools" onSubmit={(e) => { e.preventDefault(); openOnly(); }}>
+        <label className="search">
+          <span className="sr">Find a playlist</span>
+          <input ref={field} type="search" placeholder="Find a playlist" value={text} onChange={(e) => setText(e.target.value)} />
+          <kbd aria-hidden="true">/</kbd>
+        </label>
+        {services.length > 1 && (
+          <div className="switch" role="group" aria-label="Music service">
+            {(['all', ...services] as const).map((s) => (
+              <button key={s} type="button" aria-pressed={s === show} onClick={() => setShow(s)}>{s === 'all' ? 'All' : SERVICE[s]}</button>
+            ))}
+          </div>
+        )}
+        <label className="order"><span>Order</span>
+          <select aria-label="Order" value={order} onChange={(e) => setOrder(e.target.value as keyof typeof ORDER)}>
+            {Object.entries(ORDER).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
+      </form>
+      <p className="muted hint" role="status">
+        {loading.length > 0 ? `Loading your ${loading.map((s) => SERVICE[s]).join(' and ')} playlists.`
+          : only ? `1 playlist. Press Enter to open it.`
+          : visible.length === 0 ? (text ? 'No playlist has this name.' : 'There are no playlists in this account.')
+          : plural(visible.length, 'playlist')}
+      </p>
+      {services.map((s) => errors[s] && (
+        <p key={s} className="note bad" role="alert">
+          {errors[s].message}{' '}
+          {errors[s].reconnect ? <a href={`/auth/${s}/start`}>Connect {SERVICE[s]}</a> : <button className="link" onClick={() => void load(s)}>Try again</button>}
+        </p>
+      ))}
       {error && <p className="note bad" role="alert">{error.message}</p>}
-      {playlists.data.length > 8 && (
-        <input className="filter" type="search" placeholder="Find a playlist" aria-label="Find a playlist"
-          value={filter} onChange={(e) => setFilter(e.target.value)} />
-      )}
-      {visible.length === 0 && <p className="muted">No playlist has this name.</p>}
-      <ul className="grid">
-        {visible.map((p) => (
-          <li key={p.id}>
-            <button className="playlist" disabled={busy || !aiReady || p.songCount === 0} onClick={() => void start(p)}>
-              {p.image ? <img src={p.image} alt="" loading="lazy" referrerPolicy="no-referrer" /> : <span className="noimage" />}
-              <b>{p.name}</b>
-              <span className="muted">{p.songCount === 0 ? 'Empty' : plural(p.songCount, 'song')}</span>
-            </button>
-          </li>
-        ))}
+      <ul className="playlists">
+        {visible.map((p) => {
+          const split = splitOf(p);
+          const inside = (
+            <>
+              <Cover src={p.image} />
+              <span className="grow">
+                <b title={p.name}>{p.name}</b>
+                <span className="muted">
+                  {p.songCount === 0 ? 'Empty' : plural(p.songCount, 'song')}
+                  {split && `, split ${shortDate(split.updatedAt)}`}
+                </span>
+              </span>
+              <ServiceIcon service={p.service} />
+            </>
+          );
+          return (
+            <li key={p.service + p.id}>
+              {split
+                ? <a className="playlist has-split" href={`#/split/${split.id}`}>{inside}</a>
+                : <button className="playlist" disabled={busy || !me.aiReady || p.songCount === 0} onClick={() => start(p)}>{inside}</button>}
+              {split && (
+                <button className="link again" disabled={busy || !me.aiReady} aria-label={`Split again: ${p.name}`} onClick={() => start(p)}>Split again</button>
+              )}
+            </li>
+          );
+        })}
       </ul>
-    </>
+    </section>
   );
 }

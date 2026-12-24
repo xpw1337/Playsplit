@@ -7,7 +7,7 @@ import { forEachLimit } from '../server/http.ts';
 import { cleanAbout } from '../server/research/lastfm.ts';
 import { OpenMusic, pickBest } from '../server/research/openMusic.ts';
 import { toFraction } from '../server/research/research.ts';
-import { artistSimilarity, cleanTitle, guessSongs, similarity } from '../server/research/text.ts';
+import { artistSimilarity, cleanTitle, displayName, guessSongs, similarity } from '../server/research/text.ts';
 import { parseDuration } from '../server/services/youtube.ts';
 import { cleanGroups } from '../server/splits/curate.ts';
 import { nextQuotaReset } from '../server/splits/write.ts';
@@ -33,6 +33,12 @@ test('guessSongs finds the artist and the title of a video', () => {
   assert.deepEqual(guessSongs('Adele - Hello (Official Video)', 'AdeleVEVO')[0], { artist: 'Adele', title: 'Hello' });
   assert.deepEqual(guessSongs('Hello', 'TaylorSwiftVEVO'), [{ title: 'Hello', artist: 'Taylor Swift' }]);
   assert.deepEqual(guessSongs('YOASOBI「夜に駆ける」 Official Music Video', 'Ayase'), [{ artist: 'YOASOBI', title: '夜に駆ける' }]);
+});
+
+test('displayName removes the artist only if the channel confirms it', () => {
+  assert.deepEqual(displayName('a-ha - Take On Me (Official Video) [4K]', 'a-ha'), { title: 'Take On Me', artist: 'a-ha' });
+  assert.deepEqual(displayName('Tum Hi Ho - Aashiqui 2', 'T-Series'), { title: 'Tum Hi Ho - Aashiqui 2', artist: 'T-Series' });
+  assert.deepEqual(displayName('How to tune a guitar', 'Guitar School'), { title: 'How to tune a guitar', artist: 'Guitar School' });
 });
 
 test('similarity works for accents and for other alphabets', () => {

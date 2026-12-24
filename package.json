@@ -19,6 +19,7 @@
     "vite": "^7.3.1"
   },
   "dependencies": {
+    "@fontsource-variable/familjen-grotesk": "^5.3.1",
     "@hono/node-server": "^2.2.0",
     "hono": "^5.0.5",
     "react": "^19.3.1",

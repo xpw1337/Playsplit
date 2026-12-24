@@ -107,6 +107,9 @@ export type SplitStatus =
   | 'failed'
   | 'done';
 
+/** The first step of the research. The web page shows the covers one by one during this step. */
+export const FIND_LABEL = 'Finding each song in the music databases';
+
 export interface Progress {
   label: string;
   done: number;
@@ -118,6 +121,7 @@ export interface SplitView {
   service: ServiceName;
   playlistName: string;
   playlistUrl: string;
+  playlistImage?: string | undefined;
   status: SplitStatus;
   /** The error or pause message for the user. */
   message?: string | undefined;
@@ -133,14 +137,27 @@ export interface SplitView {
   recommendation?: Recommendation | undefined;
   basisCheck?: BasisCheck | undefined;
   plan?: Plan | undefined;
+  /** True if the user can cancel the last change in the review. */
+  canUndo: boolean;
+}
+
+/** One decision of the user. groupId null = leave the song out. */
+export interface Choice {
+  key: string;
+  groupId: string | null;
 }
 
 export interface SplitListItem {
   id: string;
   service: ServiceName;
+  playlistId: string;
   playlistName: string;
+  playlistImage?: string | undefined;
   status: SplitStatus;
-  songCount: number;
+  /** The basis of the split, for example "By mood". */
+  basis?: string | undefined;
+  /** The number of songs in each sub-playlist. */
+  sizes: number[];
   updatedAt: number;
 }
 

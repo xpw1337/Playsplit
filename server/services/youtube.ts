@@ -51,6 +51,8 @@ async function listAll<T>(token: string, path: string, params: Record<string, st
 }
 
 const image = (t?: Thumbnails) => t?.['medium']?.url ?? t?.['default']?.url;
+/** A list of many songs needs small images. */
+const smallImage = (t?: Thumbnails) => t?.['default']?.url ?? t?.['medium']?.url;
 const playlistUrl = (id: string) => `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`;
 
 /** Converts an ISO 8601 duration, for example PT1H2M3S. */
@@ -114,7 +116,7 @@ export const youtube: MusicService = {
         title: entry.snippet?.title ?? 'Video with no title',
         artist: channel.replace(/ - Topic$/, ''),
         url: `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`,
-        image: image(entry.snippet?.thumbnails),
+        image: smallImage(entry.snippet?.thumbnails),
         durationMs: parseDuration(video?.contentDetails?.duration),
         available: video !== undefined,
         youtube: video && {

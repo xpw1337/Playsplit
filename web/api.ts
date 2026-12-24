@@ -1,7 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { ServiceName } from '../shared/types.ts';
-
-export const SERVICE: Record<ServiceName, string> = { youtube: 'YouTube', spotify: 'Spotify' };
 
 export class RequestError extends Error {
   reconnect: boolean;
@@ -68,19 +65,19 @@ export function useLoad<T>(path: string, shouldPoll?: (data: T) => boolean, poll
 export function useAction() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<RequestError>();
-  const run = useCallback(async (work: () => Promise<unknown>) => {
+  /** Returns true if the operation worked. */
+  const run = useCallback(async (work: () => Promise<unknown>): Promise<boolean> => {
     setBusy(true);
     setError(undefined);
     try {
       await work();
+      return true;
     } catch (cause) {
       setError(cause as RequestError);
+      return false;
     } finally {
       setBusy(false);
     }
   }, []);
   return { busy, error, run };
 }
-
-export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
-export const percent = (value: number) => `${Math.floor(value * 100)}%`;
