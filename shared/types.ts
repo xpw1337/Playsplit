@@ -11,7 +11,12 @@ export interface PlaylistSummary {
   songCount: number;
   url: string;
   image?: string | undefined;
+  /** True if this app created the playlist. */
+  made?: boolean | undefined;
 }
+
+/** The start of the description of each playlist that this app creates. */
+export const MADE_BY = 'Made by Playsplit';
 
 export interface Source {
   label: string;
@@ -56,6 +61,8 @@ export interface Song {
   profile?: SongProfile | undefined;
   problem?: SongProblem | undefined;
   assignment?: Assignment | undefined;
+  /** What the user selected for a song that needs a decision. It stays after "Undo". */
+  draft?: { groupId: string | null } | undefined;
   written?: boolean | undefined;
   writeError?: string | undefined;
 }
@@ -108,7 +115,7 @@ export type SplitStatus =
   | 'done';
 
 /** The first step of the research. The web page shows the covers one by one during this step. */
-export const FIND_LABEL = 'Finding each song in the music databases';
+export const FIND_LABEL = 'Looking up each song';
 
 export interface Progress {
   label: string;
@@ -158,6 +165,8 @@ export interface SplitListItem {
   basis?: string | undefined;
   /** The number of songs in each sub-playlist. */
   sizes: number[];
+  /** How many playlists the app created. */
+  created: number;
   updatedAt: number;
 }
 

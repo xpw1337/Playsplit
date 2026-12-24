@@ -5,7 +5,7 @@ import { groupStyle, nameOf, percent, plural, PROBLEM } from './ui.tsx';
 
 const VERDICT = {
   clean: 'This playlist splits well',
-  mixed: 'You can split this playlist, but some songs do not fit',
+  mixed: 'This playlist splits well, with a few exceptions',
   poor: 'This playlist does not split well',
 };
 const ANSWER = {
@@ -80,8 +80,8 @@ function Idea({ split, act, busy, checking }: Omit<PartProps, 'error'> & { check
             <p>{check.message}</p>
             {check.verdict !== 'no' && (
               <>
-                <Groups groups={check.groups} />
                 <button className="button" disabled={busy} onClick={() => void act('choose', { option: 'custom' })}>Use my split</button>
+                <Groups groups={check.groups} />
               </>
             )}
           </div>

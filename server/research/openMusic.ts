@@ -227,7 +227,7 @@ export class OpenMusic {
     if (saved) return saved;
     try {
       const { country, genres, tags } = await this.#musicBrainz<Artist>(
-        `artist/${id}`, { inc: 'genres+tags' }, SHORT_ATTEMPTS,
+        `artist/${id}`, { inc: 'genres tags' }, SHORT_ATTEMPTS,
       );
       const artist: Artist = { country: country ?? null, genres: genres ?? [], tags: tags ?? [] };
       this.#cache.set(key, artist, KEEP_DAYS);
@@ -246,8 +246,7 @@ export class OpenMusic {
    * longer wait does not help. The queue keeps the retries at a polite rate.
    */
   async #musicBrainz<T>(path: string, params: Record<string, string>, attempts: number): Promise<T> {
-    // MusicBrainz reads "+" in "inc" as a separator, so it must not become %2B.
-    const search = new URLSearchParams({ ...params, fmt: 'json' }).toString().replaceAll('%2B', '+');
+    const search = new URLSearchParams({ ...params, fmt: 'json' });
     const contact = this.#config.musicBrainzContact;
     for (let attempt = 0; ; attempt++) {
       const turn = this.#turn;

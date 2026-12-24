@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { Group } from '../../shared/types.ts';
+import { MADE_BY, type Group } from '../../shared/types.ts';
 import type { Accounts, AccountRef } from '../accounts.ts';
 import { services } from '../accounts.ts';
 import { ApiError } from '../http.ts';
@@ -115,7 +115,7 @@ async function createPlaylist(
         split.creating = group.id;
         save(label);
         playlist = await tools.accounts.withToken(ref, (t) =>
-          service.createPlaylist(t, group.name, `Made by Playsplit from "${cleanText(split.playlistName)}". ${marker}`));
+          service.createPlaylist(t, group.name, `${MADE_BY} from "${cleanText(split.playlistName)}". ${marker}`));
       }
       group.playlistId = playlist.id;
       group.playlistUrl = playlist.url;

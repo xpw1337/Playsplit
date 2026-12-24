@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { MeView, PlaylistSummary, ServiceName, SplitListItem, SplitStatus } from '../shared/types.ts';
 import { get, post, useAction, useLoad, type RequestError } from './api.ts';
 import { Run } from './Shelf.tsx';
-import { Cover, plural, SERVICE, ServiceIcon, shortDate, useSlashKey } from './ui.tsx';
+import { Cover, dateAndTime, plural, SERVICE, ServiceIcon, shortDate, useSlashKey, useStored } from './ui.tsx';
 
 const STATUS: Record<SplitStatus, string> = {
   researching: 'Checking the songs',
@@ -20,20 +20,22 @@ const YOUR_TURN: SplitStatus[] = ['choosing', 'review', 'failed'];
 
 export function Home({ me }: { me: MeView }) {
   const splits = useLoad<SplitListItem[]>('/api/splits', (list) => list.some((s) => RUNNING.includes(s.status)), 4000);
-  // On a narrow screen, unfinished splits go above the playlists.
-  const unfinished = splits.data?.some((s) => s.status !== 'done');
   return (
-    <div className="home" data-splits={Boolean(splits.data?.length) || undefined} data-unfinished={unfinished || undefined}>
-      <Playlists me={me} splits={splits.data ?? []} />
+    <div className="home">
       {splits.data && splits.data.length > 0 && <Splits splits={splits.data} reload={splits.reload} />}
+      <Playlists me={me} splits={splits.data ?? []} />
     </div>
   );
 }
 
 // --- The splits of this user ---
 
+/** The page shows this number of splits first. */
+const FIRST_SPLITS = 3;
+
 function Splits({ splits, reload }: { splits: SplitListItem[]; reload: () => Promise<void> }) {
   const { busy, error, run } = useAction();
+  const [all, setAll] = useState(false);
   const remove = (split: SplitListItem) => {
     if (!confirm(`Remove the split of "${split.playlistName}" from this list? The playlists in your account stay.`)) return;
     void run(async () => {
@@ -42,25 +44,28 @@ function Splits({ splits, reload }: { splits: SplitListItem[]; reload: () => Pro
     });
   };
   return (
-    <aside>
+    <section className="your-splits">
       <h2>Your splits</h2>
       {error && <p className="note bad" role="alert">{error.message}</p>}
       <ul className="splits">
-        {splits.map((s) => (
+        {(all ? splits : splits.slice(0, FIRST_SPLITS)).map((s) => (
           <li key={s.id}>
             {/* The link covers the full card, so a click at any position works. */}
             <a className="cardlink" href={`#/split/${s.id}`}>{s.playlistName}</a>
-            <p className="muted">{[s.basis, shortDate(s.updatedAt)].filter(Boolean).join(', ')}</p>
+            <p className="muted">{[s.basis, dateAndTime(s.updatedAt)].filter(Boolean).join(', ')}</p>
             {s.sizes.some(Boolean) && <div className="shelf mini" aria-hidden="true">{s.sizes.map((n, i) => <Run key={i} count={n} group={i} />)}</div>}
             <p className="split-end">
-              <span className={YOUR_TURN.includes(s.status) ? 'tag turn' : 'tag'}>{STATUS[s.status]}</span>
+              <span className={YOUR_TURN.includes(s.status) ? 'tag turn' : 'tag'}>
+                {s.status === 'done' ? `${plural(s.created, 'playlist')} created` : STATUS[s.status]}
+              </span>
               <button className="link" disabled={busy || s.status === 'writing'} aria-label={`Remove the split of ${s.playlistName}`}
                 onClick={() => remove(s)}>Remove</button>
             </p>
           </li>
         ))}
       </ul>
-    </aside>
+      {!all && splits.length > FIRST_SPLITS && <button className="link" onClick={() => setAll(true)}>Show all {splits.length} splits</button>}
+    </section>
   );
 }
 
@@ -97,16 +102,17 @@ function Playlists({ me, splits }: { me: MeView; splits: SplitListItem[] }) {
   const services = me.accounts.map((a) => a.service);
   const { lists, errors, load } = usePlaylists(services);
   const { busy, error, run } = useAction();
-  const [show, setShow] = useState<ServiceName | 'all'>('all');
+  const [show, setShow] = useStored<ServiceName | 'all'>('show', 'all', (v) => services.includes(v as ServiceName));
   const [text, setText] = useState('');
-  const [order, setOrder] = useState<keyof typeof ORDER>('service');
+  const [order, setOrder] = useStored<keyof typeof ORDER>('order', 'service', (v) => v in ORDER);
   const field = useRef<HTMLInputElement>(null);
   useSlashKey(field);
 
   const all = services.flatMap((s) => (show === 'all' || show === s ? lists[s] ?? [] : []));
   const found = all.filter((p) => p.name.toLowerCase().includes(text.trim().toLowerCase()));
   const { compare } = ORDER[order];
-  const visible = compare ? [...found].sort(compare) : found;
+  // The playlists that this app created go to the end, because the user already split them.
+  const visible = compare ? [...found].sort(compare) : [...found].sort((a, b) => Number(a.made ?? false) - Number(b.made ?? false));
   const loading = services.filter((s) => !lists[s] && !errors[s]);
   const splitOf = (p: Entry) => splits.find((s) => s.service === p.service && s.playlistId === p.id);
 
@@ -167,10 +173,11 @@ function Playlists({ me, splits }: { me: MeView; splits: SplitListItem[] }) {
                 <b title={p.name}>{p.name}</b>
                 <span className="muted">
                   {p.songCount === 0 ? 'Empty' : plural(p.songCount, 'song')}
-                  {split && `, split ${shortDate(split.updatedAt)}`}
+                  {split && (split.created > 0 ? `, split ${shortDate(split.updatedAt)}` : ', not finished')}
+                  {p.made && !split && ', made by Playsplit'}
                 </span>
               </span>
-              <ServiceIcon service={p.service} />
+              {services.length > 1 && show === 'all' && <ServiceIcon service={p.service} />}
             </>
           );
           return (
@@ -179,7 +186,7 @@ function Playlists({ me, splits }: { me: MeView; splits: SplitListItem[] }) {
                 ? <a className="playlist has-split" href={`#/split/${split.id}`}>{inside}</a>
                 : <button className="playlist" disabled={busy || !me.aiReady || p.songCount === 0} onClick={() => start(p)}>{inside}</button>}
               {split && (
-                <button className="link again" disabled={busy || !me.aiReady} aria-label={`Split again: ${p.name}`} onClick={() => start(p)}>Split again</button>
+                <button className="link again" disabled={busy || !me.aiReady} aria-label={`${split.created > 0 ? 'Split again' : 'Start again'}: ${p.name}`} onClick={() => start(p)}>{split.created > 0 ? 'Split again' : 'Start again'}</button>
               )}
             </li>
           );

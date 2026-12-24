@@ -4,7 +4,7 @@ import { post, useAction, useLoad } from './api.ts';
 import { Choose } from './Choose.tsx';
 import { Done } from './Done.tsx';
 import { Review } from './Review.tsx';
-import { Shelf } from './Shelf.tsx';
+import { Covers, Shelf } from './Shelf.tsx';
 import { Cover, describeItems, SERVICE } from './ui.tsx';
 
 const RUNNING: SplitStatus[] = ['researching', 'checking', 'assigning', 'writing'];
@@ -82,23 +82,21 @@ export function SplitPage({ id }: { id: string }) {
             {split.songs.length > 0 && <>{describeItems(split)}. </>}
             <a href={split.playlistUrl} target="_blank" rel="noreferrer">Open in {SERVICE[split.service]}</a>
           </p>
-          {split.plan && (
-            <p className="muted basis">
-              Split: <b>{split.plan.title}</b>.{' '}
-              {split.status === 'review' && <button className="link" disabled={action.busy} onClick={back}>Choose a different split</button>}
-            </p>
-          )}
+          <p className="muted basis">
+            Split: {split.plan ? <b>{split.plan.title}</b> : 'not chosen yet'}.{' '}
+            {split.status === 'review' && <button className="link" disabled={action.busy} onClick={back}>Choose a different split</button>}
+          </p>
         </div>
       </div>
       <p className="step-now">Step {step + 1} of 4: <b>{STEPS[step]}</b></p>
       <ol className="steps">
         {STEPS.map((name, i) => (
-          <li key={name} className={i < step ? 'past' : ''} aria-current={i === step ? 'step' : undefined}>{name}</li>
+          <li key={name} className={i < step ? 'past' : ''} aria-current={i === step ? 'step' : undefined}>{i < step ? '\u2713' : `${i + 1}.`} {name}</li>
         ))}
       </ol>
-      {split.songs.length > 0 && split.status !== 'review' && (
-        <Shelf split={split} {...(progress?.label === FIND_LABEL && { revealed: progress.done })} />
-      )}
+      {split.status === 'researching' && <Covers split={split} {...(progress?.label === FIND_LABEL && { revealed: progress.done })} />}
+      {split.status === 'assigning' && <Covers split={split} />}
+      {split.plan && split.songs.some((s) => s.assignment) && split.status !== 'assigning' && <Shelf split={split} />}
       {split.status !== 'review' && props.error && <p className="note bad" role="alert">{props.error}</p>}
       {split.notice && <p className="note">{split.notice}</p>}
 

@@ -1,4 +1,4 @@
-import type { PlaylistSummary } from '../../shared/types.ts';
+import { MADE_BY, type PlaylistSummary } from '../../shared/types.ts';
 import { requestJson, type RequestOptions } from '../http.ts';
 import type { MusicService, Track } from './types.ts';
 
@@ -73,6 +73,7 @@ export const spotify: MusicService = {
       songCount: p.items?.total ?? p.tracks?.total ?? 0,
       url: playlistUrl(p),
       image: p.images?.[0]?.url,
+      made: p.description?.startsWith(MADE_BY),
     }));
   },
 

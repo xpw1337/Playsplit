@@ -1,4 +1,4 @@
-import type { PlaylistSummary } from '../../shared/types.ts';
+import { MADE_BY, type PlaylistSummary } from '../../shared/types.ts';
 import { ApiError, requestJson, type RequestOptions } from '../http.ts';
 import type { MusicService, Track } from './types.ts';
 
@@ -87,6 +87,7 @@ export const youtube: MusicService = {
       songCount: p.contentDetails?.itemCount ?? 0,
       url: playlistUrl(p.id),
       image: image(p.snippet?.thumbnails),
+      made: p.snippet?.description?.startsWith(MADE_BY),
     }));
   },
 

@@ -114,6 +114,8 @@ test('YouTube: the full flow from the login to the new playlists', async () => {
     ['Electronic', ['v3', 'v4', 'v7']],
     ['Late night jazz', ['v5']],
   ]);
+  const after = await t.call('/api/playlists/youtube');
+  assert.deepEqual(after.map((p: any) => Boolean(p.made)), [false, true, true, true]);
   assert.ok(done.plan!.groups.every((g) => g.playlistUrl?.startsWith('https://www.youtube.com/playlist')));
 });
 
@@ -327,7 +329,7 @@ test('review: undo, and a check for two equal names', async () => {
   assert.equal(moved.songs.filter((s) => s.assignment?.groupId === 'g1').length, 8);
   assert.equal(moved.canUndo, true);
   const undone: SplitView = await t.call(`/api/splits/${id}/undo`, {});
-  assert.deepEqual(undone.songs, before.songs);
+  assert.deepEqual(undone.songs.map((s) => s.assignment), before.songs.map((s) => s.assignment));
   assert.equal(undone.canUndo, false);
 
   const wrong = await t.request(`/api/splits/${id}/assign`, { choices: [{ key: 's1', groupId: 'g9' }] });
@@ -335,6 +337,31 @@ test('review: undo, and a check for two equal names', async () => {
   const twice = await t.request(`/api/splits/${id}/rename`, { groupId: 'g1', name: ' jazz ' });
   assert.equal(twice.status, 409);
   await t.call(`/api/splits/${id}/rename`, { groupId: 'g3', name: 'JAZZ' });
+});
+
+test('review: a selection stays after a reload, and after "Undo"', async () => {
+  const t = setup();
+  await t.login('youtube');
+  const { id } = await t.start('youtube');
+  await t.call(`/api/splits/${id}/choose`, { option: 0 });
+  const review = await t.waitFor(id, 'review');
+  const [demo, talk] = review.songs.filter(needsDecision);
+  assert.equal(demo!.assignment!.groupId, 'g2', 'the guess of the AI');
+
+  // The user leaves the song out, but does not accept yet.
+  await t.call(`/api/splits/${id}/draft`, { choices: [{ key: demo!.key, groupId: null }] });
+  const draftOf = (split: SplitView) => split.songs.find((s) => s.key === demo!.key)!.draft;
+  const reloaded = await t.call(`/api/splits/${id}`);
+  assert.deepEqual(draftOf(reloaded), { groupId: null });
+  assert.equal(reloaded.songs.filter(needsDecision).length, 2);
+
+  await t.call(`/api/splits/${id}/assign`, { choices: [demo!, talk!].map((s) => ({ key: s.key, groupId: null })) });
+  const undone: SplitView = await t.call(`/api/splits/${id}/undo`, {});
+  assert.equal(undone.songs.filter(needsDecision).length, 2);
+  assert.deepEqual(draftOf(undone), { groupId: null }, 'not the guess of the AI');
+
+  await t.call(`/api/splits/${id}/draft`, { choices: [] });
+  assert.equal(draftOf(await t.call(`/api/splits/${id}`)), undefined);
 });
 
 test('the split list shows the basis and the sizes, and the song names are clean', async () => {

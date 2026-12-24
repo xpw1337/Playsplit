@@ -149,3 +149,17 @@ test('after an error, no old work continues', async () => {
     assert.deepEqual(started, [1, 2, 3], 'no new work starts');
   }
 });
+
+test('MusicBrainz gets the "+" of a song name, and the correct separator for the artist data', async (t) => {
+  const requests: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    requests.push(input);
+    return Response.json(input.includes('/artist/') ? { genres: [], tags: [] } : {
+      recordings: [{ id: 'r', title: 'Pink + White', 'artist-credit': [{ name: 'Frank Ocean', artist: { id: 'a', name: 'Frank Ocean' } }] }],
+    });
+  });
+  const music = new OpenMusic(loadConfig({ APP_SECRET: 'x'.repeat(40) }), new Cache(openDb(':memory:')), 0);
+  assert.equal((await music.find([{ title: 'Pink + White', artist: 'Frank Ocean' }], 1))?.title, 'Pink + White');
+  assert.match(new URL(requests[0]!).searchParams.get('query')!, /"Pink \+ White"/);
+  assert.match(requests[1]!, /inc=genres\+tags/);
+});

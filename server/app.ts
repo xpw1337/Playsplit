@@ -215,7 +215,7 @@ export function createApp(config: Config, db: Db, options: AppOptions = {}) {
       : split.recommendation?.options[option];
     if (!chosen) throw new UserError(400, 'This basis is not available.');
     split.plan = { title: chosen.title, groups: chosen.groups.map((g, i) => ({ ...g, id: `g${i + 1}` })) };
-    for (const song of split.songs) song.assignment = undefined;
+    for (const song of split.songs) song.assignment = song.draft = undefined;
     runner.start(split, 'assign');
     return c.json({});
   });
@@ -226,25 +226,42 @@ export function createApp(config: Config, db: Db, options: AppOptions = {}) {
     split.status = 'choosing';
     split.plan = undefined;
     split.undo = undefined;
-    for (const song of split.songs) song.assignment = undefined;
+    for (const song of split.songs) song.assignment = song.draft = undefined;
     store.save(split);
     return c.json(toView(split));
   });
 
-  /** The user decides about one or more songs. */
-  app.post('/api/splits/:id/assign', async (c) => {
+  const readChoices = async (c: Context) => {
     const body = await readBody(c, z.object({
-      choices: z.array(z.object({ key: z.string(), groupId: z.string().nullable() })).min(1).max(10_000),
+      choices: z.array(z.object({ key: z.string(), groupId: z.string().nullable() })).max(10_000),
     }));
     const split = requireSplit(c, 'review');
     const groups = new Set(split.plan!.groups.map((g) => g.id));
     if (body.choices.some((choice) => choice.groupId !== null && !groups.has(choice.groupId))) {
       throw new UserError(400, 'There is no such sub-playlist.');
     }
-    const choices = new Map(body.choices.map((choice) => [choice.key, choice.groupId]));
+    return { split, choices: new Map(body.choices.map((choice) => [choice.key, choice.groupId])) };
+  };
+
+  /** Saves the selections that the user did not accept yet. The new list replaces the old one. */
+  app.post('/api/splits/:id/draft', async (c) => {
+    const { split, choices } = await readChoices(c);
+    for (const song of split.songs.filter(needsDecision)) {
+      const groupId = choices.get(song.key);
+      song.draft = groupId === undefined ? undefined : { groupId };
+    }
+    store.save(split);
+    return c.json({});
+  });
+
+  /** The user decides about one or more songs. */
+  app.post('/api/splits/:id/assign', async (c) => {
+    const { split, choices } = await readChoices(c);
     const songs = split.songs.filter((song) => choices.has(song.key) && song.problem !== 'unavailable');
     split.undo = songs.map((song) => ({ key: song.key, assignment: song.assignment }));
     for (const song of songs) {
+      // "Undo" must bring back the selection of the user, not the guess of the AI.
+      if (needsDecision(song)) song.draft = { groupId: choices.get(song.key)! };
       song.assignment = { groupId: choices.get(song.key)!, confidence: 1, reason: 'You selected this.', by: 'user' };
     }
     store.save(split);

@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties, type RefObject } from 'react';
+import { useEffect, useState, type CSSProperties, type RefObject } from 'react';
 import type { Group, ServiceName, Song, SongProblem, SplitView } from '../shared/types.ts';
 
 export const SERVICE: Record<ServiceName, string> = { youtube: 'YouTube', spotify: 'Spotify' };
@@ -13,6 +13,8 @@ export const PROBLEM: Record<SongProblem, string> = {
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 export const percent = (value: number) => `${Math.floor(value * 100)}%`;
 export const shortDate = (time: number) => new Date(time).toLocaleDateString([], { day: 'numeric', month: 'short' });
+export const dateAndTime = (time: number) =>
+  new Date(time).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 /** A strong color always means a sub-playlist. Yellow means that the user must do something. */
 export const groupStyle = (index: number) => ({ '--g': `var(--group-${(index % 8) + 1})` }) as CSSProperties;
@@ -36,6 +38,15 @@ export function describeItems(split: SplitView): string {
 
 export const inGroup = (split: SplitView, group: Group) =>
   split.songs.filter((s) => s.assignment?.groupId === group.id && s.problem !== 'unavailable');
+
+/** Like useState, but the value stays after a reload of the page. `valid` refuses old values. */
+export function useStored<T extends string>(key: string, first: T, valid: (value: string) => boolean) {
+  const [value, setValue] = useState<T>(() => {
+    const saved = sessionStorage.getItem(key);
+    return saved !== null && valid(saved) ? (saved as T) : first;
+  });
+  return [value, (next: T) => { sessionStorage.setItem(key, next); setValue(next); }] as const;
+}
 
 /** The "/" key moves the focus to the search field. */
 export function useSlashKey(field: RefObject<HTMLInputElement | null>) {

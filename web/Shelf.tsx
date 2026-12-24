@@ -19,34 +19,52 @@ export const Run = ({ count, kind, group }: RunProps) =>
     </span>
   );
 
-/**
- * The playlist as a shelf: one spine for each song.
- * Before the split, the spines show the covers. After it, they show the sub-playlists.
- */
-export function Shelf({ split, revealed = Infinity }: { split: SplitView; revealed?: number }) {
-  const { songs, plan } = split;
-  if (!plan || songs.every((s) => !s.assignment)) {
-    const covers = songs.length <= MAX_COVERS;
-    return (
-      <div className="shelf" aria-hidden="true">
-        <span className="run covers" data-dense={songs.length > MAX_COVERS || undefined}>
-          {songs.map((song, i) => (
-            <i key={song.key} className={i < revealed ? 'known' : ''}
-              style={covers && i < revealed && song.image ? { backgroundImage: `url(${JSON.stringify(song.image)})` } : undefined} />
-          ))}
-        </span>
-      </div>
-    );
-  }
-  const open = songs.filter(needsDecision).length;
-  const sizes = plan.groups.map((g) =>
-    songs.filter((s) => s.assignment?.groupId === g.id && s.problem !== 'unavailable' && !needsDecision(s)).length);
-  const out = songs.length - open - sizes.reduce((sum, n) => sum + n, 0);
+/** A part of the shelf with its name and number below it. */
+const Block = ({ name, ...run }: RunProps & { name: string }) =>
+  run.count === 0 ? null : (
+    <div className="block" style={{ flexGrow: run.count }}>
+      <Run {...run} />
+      <span className="block-name">{name} <b>{run.count}</b></span>
+    </div>
+  );
+
+/** The songs before the split: one spine for each song, with its cover when the app knows it. */
+export function Covers({ split, revealed = Infinity }: { split: SplitView; revealed?: number }) {
+  const { songs } = split;
+  const images = songs.length <= MAX_COVERS;
   return (
     <div className="shelf" aria-hidden="true">
-      <Run count={open} kind="open" />
-      {sizes.map((count, i) => <Run key={plan.groups[i]!.id} count={count} group={i} />)}
-      <Run count={out} kind="out" />
+      <span className="run covers" data-dense={!images || undefined}>
+        {songs.map((song, i) => (
+          <i key={song.key} className={i < revealed ? 'known' : ''}
+            style={images && i < revealed && song.image ? { backgroundImage: `url(${JSON.stringify(song.image)})` } : undefined} />
+        ))}
+      </span>
     </div>
+  );
+}
+
+/** The songs after the split: one spine for each song, in the color of its sub-playlist. */
+export function Shelf({ split }: { split: SplitView }) {
+  const { songs, plan } = split;
+  const open = songs.filter(needsDecision).length;
+  const sizes = plan!.groups.map((g) =>
+    songs.filter((s) => s.assignment?.groupId === g.id && s.problem !== 'unavailable' && !needsDecision(s)).length);
+  const out = songs.length - open - sizes.reduce((sum, n) => sum + n, 0);
+  const blocks: (RunProps & { name: string })[] = [
+    { name: 'To decide', count: open, kind: 'open' },
+    ...sizes.map((count, group) => ({ name: plan!.groups[group]!.name, count, group })),
+    { name: 'Not included', count: out, kind: 'out' },
+  ];
+  return (
+    <>
+      <div className="shelf named" aria-hidden="true">{blocks.map((block, i) => <Block key={i} {...block} />)}</div>
+      {/* A phone has no space for the names below the blocks. */}
+      <ul className="legend names">
+        {blocks.filter((b) => b.count > 0).map((b, i) => (
+          <li key={i} style={b.group !== undefined ? groupStyle(b.group) : undefined}><i className={`dot ${b.kind ?? ''}`} />{b.name} <b>{b.count}</b></li>
+        ))}
+      </ul>
+    </>
   );
 }

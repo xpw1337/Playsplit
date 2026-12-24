@@ -92,6 +92,7 @@ export class SplitStore {
           basis: split.plan?.title,
           sizes: (split.plan?.groups ?? []).map((g) =>
             split.songs.filter((song) => song.assignment?.groupId === g.id).length),
+          created: (split.plan?.groups ?? []).filter((g) => g.playlistId).length,
           updatedAt: row['updated_at'] as number,
         };
       });

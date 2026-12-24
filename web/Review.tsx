@@ -1,209 +1,159 @@
 import { Fragment, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { CONFIDENCE_LIMIT, needsDecision, type Choice, type Group, type Song } from '../shared/types.ts';
-import { Shelf } from './Shelf.tsx';
+import { post } from './api.ts';
 import type { PartProps } from './SplitPage.tsx';
 import { Cover, groupStyle, nameOf, percent, plural, PROBLEM, SERVICE, useSlashKey } from './ui.tsx';
 
 type Order = 'playlist' | 'title' | 'artist' | 'unsure';
 const ORDER: Record<Order, { label: string; compare?: (a: Song, b: Song) => number }> = {
-  playlist: { label: 'Default order' },
+  playlist: { label: 'By sub-playlist' },
   title: { label: 'By song', compare: (a, b) => a.title.localeCompare(b.title) },
   artist: { label: 'By artist', compare: (a, b) => a.artist.localeCompare(b.artist) },
   unsure: { label: 'Least sure first', compare: (a, b) => a.assignment!.confidence - b.assignment!.confidence },
 };
 
-/** On a phone, each sub-playlist shows this number of songs first. */
-const FIRST_ROWS = 5;
+/** Each sub-playlist shows this number of songs first. */
+const FIRST_ROWS = { phone: 5, desktop: 10 };
 const phone = matchMedia('(max-width: 720px)');
 const usePhone = () => useSyncExternalStore((update) => {
   phone.addEventListener('change', update);
   return () => phone.removeEventListener('change', update);
 }, () => phone.matches);
 
+type Drafts = Record<string, string | null>;
+
 export function Review({ split, act, busy, error }: PartProps) {
   const groups = split.plan!.groups;
-  const [message, setMessage] = useState('');
-  const [text, setText] = useState('');
-  const [order, setOrder] = useState<Order>('playlist');
-  const [only, setOnly] = useState<string>();
-  const [expanded, setExpanded] = useState<string[]>([]);
-  const isPhone = usePhone();
-  const field = useRef<HTMLInputElement>(null);
-  useSlashKey(field);
-
   const open = split.songs.filter(needsDecision);
   const settled = split.songs.filter((s) => !needsDecision(s) && s.problem !== 'unavailable');
   const included = settled.filter((s) => s.assignment!.groupId);
   const used = groups.filter((g) => included.some((s) => s.assignment!.groupId === g.id));
-  const matches = (s: Song) => nameOf(s).toLowerCase().includes(text.trim().toLowerCase());
-  const { compare } = ORDER[order];
-  const rowsOf = (songs: Song[]) => (compare ? songs.filter(matches).sort(compare) : songs.filter(matches));
-  const notIncluded = split.songs.filter((s) => (s.problem === 'unavailable' || (!needsDecision(s) && !s.assignment?.groupId)) && matches(s));
+  const missing = split.songs.filter((s) => s.problem === 'unavailable' || (!needsDecision(s) && !s.assignment?.groupId));
+
+  const [message, setMessage] = useState('');
+  const [renameFailed, setRenameFailed] = useState(false);
+  const [pause, setPause] = useState(false);
+
+  // The selections for the open decisions. The server saves each one immediately.
+  const [drafts, setDrafts] = useState<Drafts>(() =>
+    Object.fromEntries(split.songs.flatMap((s) => (s.draft ? [[s.key, s.draft.groupId]] : []))));
+  const draft = (next: Drafts) => {
+    setDrafts(next);
+    const choices = Object.entries(next).map(([key, groupId]) => ({ key, groupId }));
+    void post(`/api/splits/${split.id}/draft`, { choices }, { keepalive: true }).catch(() =>
+      setMessage('The app could not save this selection. Make sure that the server runs.'));
+  };
+  const choiceOf = (song: Song) => (song.key in drafts ? drafts[song.key] : guessOf(song));
+  const choices = open.flatMap((song): Choice[] => {
+    const groupId = choiceOf(song);
+    return groupId === undefined ? [] : [{ key: song.key, groupId }];
+  });
+  const left = open.length - choices.length;
 
   const change = async (path: string, body: unknown, done: string) => {
+    setRenameFailed(false);
     const worked = await act(path, body);
     setMessage(worked ? done : '');
+    if (path === 'rename') setRenameFailed(!worked);
     return worked;
   };
-  const move = async (song: Song, groupId: string | null, byKey: boolean) => {
-    const target = groups.find((g) => g.id === groupId);
-    await change('assign', { choices: [{ key: song.key, groupId }] },
-      target ? `Moved "${song.title}" to ${target.name}.` : `Left out "${song.title}".`);
-    // The song is now in a different part of the table. Keep the keyboard on it.
-    if (byKey) requestAnimationFrame(() => (document.getElementById(`move-${song.key}`) ?? field.current)?.focus());
+  const accept = async () => {
+    // "Create" appears at the same position. A double click must not start it.
+    setPause(true);
+    setTimeout(() => setPause(false), 800);
+    if (await change('assign', { choices }, `Accepted ${plural(choices.length, 'choice')}.`)) setDrafts(Object.fromEntries(choices.map((c) => [c.key, c.groupId])));
   };
-  const row = { groups, move };
 
   // YouTube permits 10,000 units each day. A new playlist or an added song costs 50.
   const days = split.service === 'youtube' ? Math.ceil(((included.length + used.length) * 50) / 10_000) : 1;
 
   return (
     <>
-      {open.length > 0 && (
-        <Decisions key={open.map((s) => s.key).join()} songs={open} groups={groups} busy={busy}
-          accept={(choices) => void change('assign', { choices }, `Accepted ${plural(choices.length, 'choice')}.`)} />
-      )}
+      {open.length > 0 && <Decisions songs={open} groups={groups} choiceOf={choiceOf} drafts={drafts} setDrafts={draft} />}
 
-      <section>
-        <h2>{open.length > 0 ? `The other ${plural(settled.length, 'song')}` : 'All songs have a place'}</h2>
-        <Shelf split={split} />
-        <div className="legend" role="group" aria-label="Show">
-          <button aria-pressed={!only} onClick={() => setOnly(undefined)}>All <b>{included.length}</b></button>
-          {groups.map((g, i) => (
-            <button key={g.id} style={groupStyle(i)} aria-pressed={only === g.id} onClick={() => setOnly(only === g.id ? undefined : g.id)}>
-              <i className="dot" />{g.name} <b>{included.filter((s) => s.assignment!.groupId === g.id).length}</b>
-            </button>
-          ))}
-          {open.length > 0 && <span className="turn"><i className="dot" />Your decision <b>{open.length}</b></span>}
-        </div>
-        <form className="tools" onSubmit={(e) => {
-          e.preventDefault();
-          document.querySelector<HTMLElement>('.songs select')?.focus();
-        }}>
-          <label className="search">
-            <span className="sr">Find a song or an artist</span>
-            <input ref={field} type="search" placeholder="Find a song or an artist" value={text} onChange={(e) => setText(e.target.value)} />
-            <kbd aria-hidden="true">/</kbd>
-          </label>
-          <label className="order"><span>Order</span>
-            <select aria-label="Order" value={order} onChange={(e) => setOrder(e.target.value as Order)}>
-              {Object.entries(ORDER).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
-            </select>
-          </label>
-        </form>
-
-        <table className="songs">
-          <thead>
-            <tr><th scope="col">Song</th><th scope="col">Style</th><th scope="col">Sure</th><th scope="col"><span className="sr">Reason</span></th><th scope="col"><span className="sr">Move</span></th></tr>
-          </thead>
-          {groups.map((group, i) => {
-            const songs = included.filter((s) => s.assignment!.groupId === group.id);
-            const rows = rowsOf(songs);
-            if ((only && only !== group.id) || (text.trim() && rows.length === 0)) return null;
-            const short = isPhone && !only && !text.trim() && !expanded.includes(group.id) && rows.length > FIRST_ROWS + 1;
-            return (
-              <tbody key={group.id} style={groupStyle(i)}>
-                <tr className="group">
-                  <th colSpan={5} scope="rowgroup">
-                    <GroupName group={group} count={songs.length}
-                      rename={(name) => change('rename', { groupId: group.id, name }, `Renamed "${group.name}" to "${name}".`)} />
-                  </th>
-                </tr>
-                {(short ? rows.slice(0, FIRST_ROWS) : rows).map((song) => <SongRow key={song.key} song={song} {...row} />)}
-                {short && (
-                  <tr className="more"><td colSpan={5}>
-                    <button className="link" onClick={() => setExpanded([...expanded, group.id])}>Show all {rows.length} songs in {group.name}</button>
-                  </td></tr>
-                )}
-                {songs.length === 0 && <tr><td colSpan={5} className="muted">No songs. The app does not create this playlist.</td></tr>}
-              </tbody>
-            );
-          })}
-          {notIncluded.length > 0 && !only && (
-            <tbody className="out">
-              <tr className="group"><th colSpan={5} scope="rowgroup"><div><span className="group-name">Not included</span> <span>{plural(notIncluded.length, 'item')}</span></div></th></tr>
-              {notIncluded.map((song) => <SongRow key={song.key} song={song} {...row} />)}
-            </tbody>
-          )}
-        </table>
-      </section>
-
-      <footer className="bar">
+      {/* This bar is always at the bottom of the screen. In the Tab order, it comes directly after the decisions. */}
+      <div className="bar">
         <p role="status">
-          {error ? <span className="error">{error}</span>
+          {error && !renameFailed ? <span className="error">{error}</span>
             : message ? <>{message} {split.canUndo && <button className="link" onClick={() => void change('undo', {}, 'The last change is cancelled.')}>Undo</button>}</>
-            : open.length > 0 ? `Accept your ${plural(open.length, 'choice')} first.`
+            : open.length > 0 ? <>Check {plural(open.length, 'item')}, then accept.<span className="wide"> You can change everything later.</span></>
             : days > 1 ? `YouTube permits approximately 200 songs each day, so this takes ${days} days. The app continues automatically.`
             : `${plural(included.length, 'song')} in ${plural(used.length, 'new private playlist')}.`}
         </p>
-        <button className={open.length > 0 ? 'button' : 'button primary'} disabled={busy || open.length > 0 || used.length === 0}
-          onClick={() => void act('write')}>
-          <span>Create {plural(used.length, 'playlist')}<span className="wide"> in {SERVICE[split.service]}</span></span>
-        </button>
-      </footer>
+        {open.length > 0 ? (
+          <button className="button primary" disabled={busy || left > 0} onClick={() => void accept()}>
+            {left > 0 ? `Decide about ${left} more` : `Accept ${plural(choices.length, 'choice')}`}
+          </button>
+        ) : (
+          <button className="button primary" disabled={busy || pause || used.length === 0} onClick={() => void act('write')}>
+            <span>Create {plural(used.length, 'playlist')}<span className="wide"> in {SERVICE[split.service]}</span></span>
+          </button>
+        )}
+      </div>
+
+      <section>
+        <h2>{plural(included.length, 'song')} sorted{missing.length > 0 && `, ${missing.length} not included`}</h2>
+        <SongTable groups={groups} included={included} missing={missing} change={change} renameError={renameFailed ? error : undefined} />
+      </section>
     </>
   );
 }
 
+type Change = (path: string, body: unknown, done: string) => Promise<boolean>;
+
 // --- The songs that need a decision ---
 
-/** The best guess is already selected. The user changes what is wrong, and accepts all with one button. */
-function Decisions({ songs, groups, busy, accept }: {
-  songs: Song[]; groups: Group[]; busy: boolean; accept: (choices: Choice[]) => void;
+const guessOf = (song: Song) => (song.problem === 'not_music' ? null : song.assignment?.groupId);
+
+/** The best guess is already selected, so the user changes only what is wrong. */
+function Decisions({ songs, groups, choiceOf, drafts, setDrafts }: {
+  songs: Song[]; groups: Group[]; choiceOf: (song: Song) => string | null | undefined;
+  drafts: Drafts; setDrafts: (drafts: Drafts) => void;
 }) {
-  const guessOf = (song: Song) => (song.problem === 'not_music' ? null : song.assignment?.groupId);
-  const [changed, setChanged] = useState<Record<string, string | null>>({});
-  const choiceOf = (song: Song) => (song.key in changed ? changed[song.key] : guessOf(song));
-  const choices = songs.flatMap((song): Choice[] => {
-    const groupId = choiceOf(song);
-    return groupId === undefined ? [] : [{ key: song.key, groupId }];
-  });
-  const left = songs.length - choices.length;
   const hasGuess = songs.some((s) => guessOf(s) !== undefined);
+  const changed = songs.some((s) => s.key in drafts);
   return (
     <section className="panel decisions">
       <h2>{plural(songs.length, 'item')} {songs.length === 1 ? 'needs' : 'need'} your decision</h2>
       <p>
         The app is less than {percent(CONFIDENCE_LIMIT)} sure what {songs.length === 1 ? 'this is' : 'these are'}.
-        {hasGuess && ' The best guess is selected. Change what is wrong, then accept.'}
+        {hasGuess && ' The best guess is selected. Change what is wrong.'}
       </p>
       <ul>
         {songs.map((song) => {
           const choice = choiceOf(song);
           const guess = song.assignment?.groupId;
+          const select = (groupId: string | null) => setDrafts({ ...drafts, [song.key]: groupId });
           return (
             <li key={song.key}>
               <Cover src={song.image} />
-              <div className="grow">
-                <p className="decision-song">
-                  <b>{song.title}</b> <span className="muted">{song.artist}</span>
+              <div className="decision-song">
+                <p>
+                  <b>{song.title}</b> <span className="muted">{song.artist}</span>{' '}
                   {song.url && <a href={song.url} target="_blank" rel="noreferrer">Listen</a>}
                 </p>
                 <p className="muted">{song.problem ? PROBLEM[song.problem] : song.profile?.summary}</p>
-                <fieldset>
-                  <legend className="sr">Sub-playlist for {nameOf(song)}</legend>
-                  {groups.map((g, i) => (
-                    <label key={g.id} style={groupStyle(i)}>
-                      <input type="radio" name={song.key} checked={choice === g.id} onChange={() => setChanged({ ...changed, [song.key]: g.id })} />
-                      {g.name}{guess === g.id && !song.problem && <small>{percent(song.assignment!.confidence)}</small>}
-                    </label>
-                  ))}
-                  <label className="leave">
-                    <input type="radio" name={song.key} checked={choice === null} onChange={() => setChanged({ ...changed, [song.key]: null })} />
-                    Leave out
-                  </label>
-                </fieldset>
               </div>
+              <fieldset>
+                <legend className="sr">Sub-playlist for {nameOf(song)}</legend>
+                {groups.map((g, i) => (
+                  <label key={g.id} style={groupStyle(i)}>
+                    <input type="radio" name={song.key} checked={choice === g.id} onChange={() => select(g.id)} />
+                    {g.name}{guess === g.id && !song.problem && <small>{percent(song.assignment!.confidence)}</small>}
+                  </label>
+                ))}
+                <label className="leave">
+                  <input type="radio" name={song.key} checked={choice === null} onChange={() => select(null)} />
+                  Leave out
+                </label>
+              </fieldset>
             </li>
           );
         })}
       </ul>
       <div className="actions">
-        <button className="button primary" disabled={busy || left > 0} onClick={() => accept(choices)}>
-          {left > 0 ? `Decide about ${plural(left, 'more song')}` : `Accept ${plural(choices.length, 'choice')}`}
-        </button>
-        <button className="link" onClick={() => setChanged(Object.fromEntries(songs.map((s) => [s.key, null])))}>Leave all out</button>
-        {Object.keys(changed).length > 0 && hasGuess && <button className="link" onClick={() => setChanged({})}>Back to the best guesses</button>}
+        <button className="link" onClick={() => setDrafts({ ...drafts, ...Object.fromEntries(songs.map((s) => [s.key, null])) })}>Leave all out</button>
+        {changed && hasGuess && <button className="link" onClick={() => setDrafts({})}>Back to the best guesses</button>}
       </div>
     </section>
   );
@@ -211,7 +161,115 @@ function Decisions({ songs, groups, busy, accept }: {
 
 // --- The table ---
 
-function GroupName({ group, count, rename }: { group: Group; count: number; rename: (name: string) => Promise<boolean> }) {
+/** By default the songs are in their sub-playlists. All other orders sort across the full list. */
+function SongTable({ groups, included, missing, change, renameError }: {
+  groups: Group[]; included: Song[]; missing: Song[]; change: Change; renameError: string | undefined;
+}) {
+  const [text, setText] = useState('');
+  const [order, setOrder] = useState<Order>('playlist');
+  const [only, setOnly] = useState<string>();
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const firstRows = FIRST_ROWS[usePhone() ? 'phone' : 'desktop'];
+  const field = useRef<HTMLInputElement>(null);
+  const table = useRef<HTMLTableElement>(null);
+  useSlashKey(field);
+
+  const searching = text.trim() !== '';
+  const matches = (s: Song) => nameOf(s).toLowerCase().includes(text.trim().toLowerCase());
+  const found = included.filter((s) => matches(s) && (!only || s.assignment!.groupId === only));
+  const missingFound = only ? [] : missing.filter(matches);
+  const { compare } = ORDER[order];
+
+  const move: Move = async (song, groupId, byKey) => {
+    const target = groups.find((g) => g.id === groupId);
+    await change('assign', { choices: [{ key: song.key, groupId }] },
+      target ? `Moved "${song.title}" to ${target.name}.` : `Left out "${song.title}".`);
+    // The song is now in a different part of the table. Keep the keyboard on it.
+    if (byKey) requestAnimationFrame(() => (document.getElementById(`move-${song.key}`) ?? field.current)?.focus());
+  };
+  const sortButton = (to: Order, label: string) => (
+    <button className="link" onClick={() => setOrder(order === to ? 'playlist' : to)}>{label}</button>
+  );
+  const sorted = (is: Order) => (order === is ? ('ascending' as const) : ('none' as const));
+
+  return (
+    <>
+      <div className="legend" role="group" aria-label="Show">
+        <button aria-pressed={!only} onClick={() => setOnly(undefined)}>All <b>{included.length}</b></button>
+        {groups.map((g, i) => (
+          <button key={g.id} style={groupStyle(i)} aria-pressed={only === g.id} onClick={() => setOnly(only === g.id ? undefined : g.id)}>
+            <i className="dot" />{g.name} <b>{included.filter((s) => s.assignment!.groupId === g.id).length}</b>
+          </button>
+        ))}
+      </div>
+      <form className="tools" onSubmit={(e) => {
+        e.preventDefault();
+        table.current?.querySelector<HTMLElement>('select')?.focus();
+      }}>
+        <label className="search">
+          <span className="sr">Find a song or an artist</span>
+          <input ref={field} type="search" placeholder="Find a song or an artist" value={text} onChange={(e) => setText(e.target.value)} />
+          <kbd aria-hidden="true">/</kbd>
+        </label>
+        <label className="order"><span>Order</span>
+          <select aria-label="Order" value={order} onChange={(e) => setOrder(e.target.value as Order)}>
+            {Object.entries(ORDER).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </label>
+        {searching && <span className="muted" role="status">{found.length} of {plural(included.length, 'song')}</span>}
+      </form>
+
+      <table className="songs" ref={table}>
+        <thead>
+          <tr>
+            <th scope="col" aria-sort={sorted('title')}>{sortButton('title', 'Song')}</th>
+            <th scope="col">{compare ? 'Sub-playlist' : 'Style'}</th>
+            <th scope="col" aria-sort={sorted('unsure')}>{sortButton('unsure', 'Sure')}</th>
+            <th scope="col"><span className="sr">Reason</span></th>
+            <th scope="col"><span className="sr">Move</span></th>
+          </tr>
+        </thead>
+        {compare ? (
+          <tbody>
+            {[...found].sort(compare).map((song) => <SongRow key={song.key} song={song} groups={groups} move={move} flat />)}
+          </tbody>
+        ) : groups.map((group, i) => {
+          const all = included.filter((s) => s.assignment!.groupId === group.id);
+          const rows = found.filter((s) => s.assignment!.groupId === group.id);
+          if ((only && only !== group.id) || (searching && rows.length === 0)) return null;
+          const short = !only && !searching && !expanded.includes(group.id) && rows.length > firstRows + 1;
+          return (
+            <tbody key={group.id} style={groupStyle(i)}>
+              <tr className="group">
+                <th colSpan={5} scope="rowgroup">
+                  <GroupName group={group} count={searching ? `${rows.length} of ${plural(all.length, 'song')}` : plural(all.length, 'song')} error={renameError}
+                    rename={(name) => change('rename', { groupId: group.id, name }, `Renamed "${group.name}" to "${name}".`)} />
+                </th>
+              </tr>
+              {(short ? rows.slice(0, firstRows) : rows).map((song) => <SongRow key={song.key} song={song} groups={groups} move={move} />)}
+              {short && (
+                <tr className="more"><td colSpan={5}>
+                  <button className="link" onClick={() => setExpanded([...expanded, group.id])}>Show all {rows.length} songs in {group.name}</button>
+                </td></tr>
+              )}
+              {all.length === 0 && <tr className="more"><td colSpan={5} className="muted">No songs. The app does not create this playlist.</td></tr>}
+            </tbody>
+          );
+        })}
+        {missingFound.length > 0 && (
+          <tbody className="out">
+            <tr className="group"><th colSpan={5} scope="rowgroup"><div><span className="group-name">Not included</span> <span>{plural(missingFound.length, 'item')}</span></div></th></tr>
+            {missingFound.map((song) => <SongRow key={song.key} song={song} groups={groups} move={move} />)}
+          </tbody>
+        )}
+      </table>
+    </>
+  );
+}
+
+function GroupName({ group, count, rename, error }: {
+  group: Group; count: string; rename: (name: string) => Promise<boolean>; error: string | undefined;
+}) {
   const [editing, setEditing] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const close = () => {
@@ -226,7 +284,7 @@ function GroupName({ group, count, rename }: { group: Group; count: number; rena
   if (!editing) {
     return (
       <div>
-        <span className="group-name">{group.name}</span> <span>{plural(count, 'song')}</span>
+        <span className="group-name">{group.name}</span> <span>{count}</span>
         <button ref={button} className="link" aria-label={`Rename ${group.name}`} onClick={() => setEditing(true)}>Rename</button>
       </div>
     );
@@ -236,30 +294,34 @@ function GroupName({ group, count, rename }: { group: Group; count: number; rena
       <input name="name" aria-label="New name" defaultValue={group.name} maxLength={60} autoFocus onFocus={(e) => e.target.select()} />
       <button className="link">Save</button>
       <button type="button" className="link" onClick={close}>Cancel</button>
+      {error && <span className="error" role="alert">{error}</span>}
     </form>
   );
 }
 
 type Move = (song: Song, groupId: string | null, byKey: boolean) => Promise<void>;
 
-function SongRow({ song, groups, move }: { song: Song; groups: Group[]; move: Move }) {
+function SongRow({ song, groups, move, flat }: { song: Song; groups: Group[]; move: Move; flat?: boolean }) {
   const [why, setWhy] = useState(false);
   const a = song.assignment;
   const p = song.profile;
   const available = song.problem !== 'unavailable';
+  const index = groups.findIndex((g) => g.id === a?.groupId);
+  const color = flat ? groupStyle(index) : undefined;
+  const style = song.problem === 'not_music' ? 'Not a song' : [p?.genres[0], p?.era !== 'unknown' && p?.era].filter(Boolean).join(', ');
   return (
     <Fragment>
-      <tr className={why ? 'song opened' : 'song'}>
+      <tr className={why ? 'song opened' : 'song'} style={color}>
         <td className="c-song"><div><Cover src={song.image} /><span><b>{song.title}</b> <span className="muted">{song.artist}</span></span></div></td>
-        <td className="c-style muted">{available ? [p?.genres[0], p?.era !== 'unknown' && p?.era].filter(Boolean).join(', ') : PROBLEM.unavailable}</td>
-        <td className="c-sure">{a?.by === 'user' ? 'You' : a && percent(a.confidence)}</td>
+        <td className={flat ? 'c-style c-group' : 'c-style muted'}>{flat ? <><i className="dot" />{groups[index]?.name}</> : available ? style : PROBLEM.unavailable}</td>
+        <td className="c-sure">{a?.by === 'user' ? <span className="tag">Your choice</span> : a && percent(a.confidence)}</td>
         <td className="c-why">
           {available && <button className="link" aria-expanded={why} aria-label={`Why is ${song.title} here?`} onClick={() => setWhy(!why)}>Why?</button>}
         </td>
         <td className="c-move">{available && <MoveSelect song={song} groups={groups} move={move} />}</td>
       </tr>
       {why && (
-        <tr className="why">
+        <tr className="why" style={color}>
           <td colSpan={5}>
             {a && <p><b>{a.by === 'user' ? 'You put this song here.' : `${a.reason}`}</b></p>}
             <p>{song.problem ? PROBLEM[song.problem] : p?.summary}</p>
@@ -288,7 +350,7 @@ const OUT = 'out';
 /**
  * A native list. With the mouse, a selection moves the song immediately. With
  * the arrow keys, the browser selects each name on the way, so the song moves
- * only after Enter, or when the user leaves the field. Esc cancels.
+ * only after Enter. Esc or Tab cancels.
  */
 function MoveSelect({ song, groups, move }: { song: Song; groups: Group[]; move: Move }) {
   const [draft, setDraft] = useState('');
@@ -310,7 +372,7 @@ function MoveSelect({ song, groups, move }: { song: Song; groups: Group[]; move:
           } else if (e.key === 'Escape') setDraft('');
         }}
         onChange={(e) => (byKey.current ? setDraft(e.target.value) : commit(e.target.value, false))}
-        onBlur={() => { if (draft) commit(draft, false); }}>
+        onBlur={() => setDraft('')}>
         <option value="" disabled hidden>Move to</option>
         {groups.filter((g) => g.id !== current).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
         {current !== OUT && <option value={OUT}>Leave out</option>}

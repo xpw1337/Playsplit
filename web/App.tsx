@@ -140,7 +140,7 @@ function Accounts({ me, reload }: { me: MeView; reload: () => Promise<void> }) {
           {me.accounts.map((a) => (
             <li key={a.service}>
               <ServiceIcon service={a.service} />
-              <span className="grow">{a.name}</span>
+              <span className="grow">{SERVICE[a.service]}: {a.name}</span>
               <button className="link" disabled={busy} onClick={() => disconnect(a.service)}>Disconnect</button>
             </li>
           ))}
