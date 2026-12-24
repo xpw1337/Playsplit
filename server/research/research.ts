@@ -15,7 +15,7 @@ const PROFILE_DAYS = 30;
  * other evidence, but a Spotify song cannot go to the AI without this data.
  */
 const DATABASE_ATTEMPTS: Record<ServiceName, number> = { youtube: 4, spotify: 20 };
-/** After this number of failures in sequence, the music database is not available. */
+/** After this number of failures in sequence, the only music database is not available. */
 const MAX_FAILURES = 5;
 
 export interface ResearchTools {
@@ -44,17 +44,19 @@ export async function researchSongs(
   const failures: ResearchFailures = { database: 0, search: 0 };
   let found = 0;
   let inSequence = 0;
+  const maxFailures = tools.openMusic.hasSecondSource ? Infinity : MAX_FAILURES;
   report(findLabel, 0, open.length);
   await mapLimit(open, 6, async (song) => {
-    if (song.open === undefined && inSequence < MAX_FAILURES) {
+    if (song.open === undefined && inSequence < maxFailures) {
       try {
         song.open = (await findOpenSong(service, song, tools.openMusic)) ?? undefined;
         inSequence = 0;
       } catch (error) {
-        if (!(error instanceof ApiError)) throw error;
+        // An error from Last.fm means that its key is wrong. The app owner must know that.
+        if (!(error instanceof ApiError) || error.service === 'Last.fm') throw error;
         failures.database++;
         // A YouTube song has other evidence. A Spotify song has none, so the user must try again later.
-        if (++inSequence >= MAX_FAILURES && service === 'spotify') throw error;
+        if (++inSequence >= maxFailures && service === 'spotify') throw error;
       }
     } else if (song.open === undefined) {
       failures.database++;
@@ -65,7 +67,7 @@ export async function researchSongs(
 
   // A song that a different split already examined needs no new AI request.
   const cacheKey = (song: StoredSong) =>
-    `profile:${service}:${tools.model}:${song.open ? `mb:${song.open.mbid}` : `yt:${song.track.id}`}`;
+    `profile:${service}:${tools.model}:${song.open ? song.open.id : `yt:${song.track.id}`}`;
   for (const song of open) {
     if (!song.problem) song.profile = tools.cache.get<SongProfile>(cacheKey(song));
   }
@@ -116,17 +118,14 @@ const isUnclear = (profile: SongProfile) => profile.confidence < CONFIDENCE_LIMI
 async function findOpenSong(service: ServiceName, song: StoredSong, openMusic: OpenMusic) {
   const { durationMs, isrc, youtube } = song.track;
   if (service === 'spotify') {
-    return openMusic.find({ title: song.title, artist: song.artist, isrc, durationMs }, DATABASE_ATTEMPTS.spotify);
+    return openMusic.find([{ title: song.title, artist: song.artist, isrc, durationMs }], DATABASE_ATTEMPTS.spotify);
   }
   // A video that is clearly not music needs no search in a music database.
   if (youtube && !youtube.isMusicCategory && youtube.topics.length > 0 && !youtube.topics.some((t) => /music/i.test(t))) {
     return null;
   }
-  for (const guess of guessSongs(song.title, youtube?.channel ?? song.artist)) {
-    const found = await openMusic.find({ ...guess, durationMs }, DATABASE_ATTEMPTS.youtube);
-    if (found) return found;
-  }
-  return null;
+  const guesses = guessSongs(song.title, youtube?.channel ?? song.artist);
+  return openMusic.find(guesses.map((guess) => ({ ...guess, durationMs })), DATABASE_ATTEMPTS.youtube);
 }
 
 async function profileSongs(
@@ -173,11 +172,7 @@ export function toFraction(value: number): number {
 }
 
 function sourcesOf(service: ServiceName, song: StoredSong): Source[] {
-  const sources: Source[] = [];
-  if (song.open) {
-    sources.push({ label: 'MusicBrainz', url: `https://musicbrainz.org/recording/${song.open.mbid}` });
-    if (song.open.hasLastfm) sources.push({ label: 'Last.fm' });
-  }
+  const sources: Source[] = [...(song.open?.sources ?? [])];
   if (service === 'youtube') sources.push({ label: 'YouTube', url: song.url });
   return [...sources, ...(song.webSources ?? [])];
 }

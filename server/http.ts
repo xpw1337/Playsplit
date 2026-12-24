@@ -46,6 +46,9 @@ function readError(body: unknown): { reason: string; message: string } {
   if (typeof error === 'string') {
     return { reason: error, message: String(root['error_description'] ?? error) };
   }
+  if (typeof error === 'number') {
+    return { reason: String(error), message: String(root['message'] ?? '') };
+  }
   if (error && typeof error === 'object') {
     return {
       reason: String(error.errors?.[0]?.reason ?? error.status ?? error.code ?? ''),

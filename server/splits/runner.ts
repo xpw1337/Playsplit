@@ -177,6 +177,9 @@ export function explain(error: unknown): string {
       if (error.status === 402) return 'Your OpenRouter account has no credit. Add credit, then try again.';
       if (error.status === 404) return 'OpenRouter cannot use this AI model with this request. Examine OPENROUTER_MODEL in the server settings.';
     }
+    if (error.service === 'Last.fm') {
+      return 'Last.fm refused the API key. Correct LASTFM_API_KEY in the server settings, or remove it.';
+    }
     if (error.service === 'Spotify' && error.status === 403) {
       return `Spotify refused the request: ${error.message} In the Spotify dashboard, make sure that this user is in the user list and that the app owner has Premium.`;
     }

@@ -7,6 +7,8 @@ interface FakeSong {
   artist: string;
   /** The entry in MusicBrainz. */
   open?: { mbid: string; title: string; artist: string };
+  /** The entry in Last.fm, if MusicBrainz does not have the song. */
+  lastfm?: { title: string; artist: string };
   genre: string;
   confidence: number;
   /** The confidence after a web search. */
@@ -20,7 +22,7 @@ export const SONGS: FakeSong[] = [
   { id: 'v3', title: 'Daft Punk - One More Time', artist: 'Daft Punk', open: { mbid: 'mb3', title: 'One More Time', artist: 'Daft Punk' }, genre: 'electronic', confidence: 0.96 },
   { id: 'v4', title: 'Avicii - Levels', artist: 'AviciiOfficialVEVO', open: { mbid: 'mb4', title: 'Levels', artist: 'Avicii' }, genre: 'electronic', confidence: 0.95 },
   { id: 'v5', title: 'Miles Davis - So What', artist: 'Miles Davis - Topic', open: { mbid: 'mb5', title: 'So What', artist: 'Miles Davis' }, genre: 'jazz', confidence: 0.94 },
-  { id: 'v6', title: 'Small Band - Garden Lights', artist: 'Small Band', genre: 'rock', confidence: 0.4, searched: 0.86 },
+  { id: 'v6', title: 'Small Band - Garden Lights', artist: 'Small Band', lastfm: { title: 'Garden Lights', artist: 'Small Band' }, genre: 'rock', confidence: 0.4, searched: 0.86 },
   { id: 'v7', title: 'demo_final_2 (bedroom take)', artist: 'someone', genre: 'electronic', confidence: 0.2 },
   { id: 'v8', title: 'How to tune a guitar in 5 minutes', artist: 'Guitar School', genre: 'talk', confidence: 0.99, kind: 'talk' },
   { id: 'v9', title: 'Deleted video', artist: '', genre: '', confidence: 0, kind: 'deleted' },
@@ -50,6 +52,8 @@ export class FakeWorld {
   searches: string[] = [];
   musicBrainzRequests = 0;
   musicBrainzDown = false;
+  lastfmRequests: string[] = [];
+  lastfmKeyWorks = true;
   /** Each function can answer the next request in place of the simulated server. */
   interrupts: ((url: URL, method: string) => Response | 'lose-answer' | undefined)[] = [];
   /** How many YouTube write operations are possible before the daily limit. */
@@ -89,6 +93,9 @@ export class FakeWorld {
         this.musicBrainzRequests++;
         if (this.musicBrainzDown) return json({ error: 'The web server is currently busy.' }, 503);
         return this.#musicBrainz(url);
+      case 'ws.audioscrobbler.com':
+        this.lastfmRequests.push(url.searchParams.get('method')!);
+        return this.#lastfm(url);
       case 'openrouter.ai':
         return this.#ai(body);
       default:
@@ -186,7 +193,7 @@ export class FakeWorld {
             item: {
               type: song.kind === 'talk' ? 'episode' : 'track',
               uri,
-              name: song.open ? `${song.open.title} (SPOTIFYTEXT Remastered)` : `${song.title} SPOTIFYTEXT`,
+              name: `${(song.open ?? song.lastfm)?.title ?? song.title} (SPOTIFYTEXT Remastered)`,
               artists: [{ name: song.open?.artist ?? song.artist }],
               show: { name: 'A show' },
             },
@@ -220,6 +227,27 @@ export class FakeWorld {
     });
   }
 
+  #lastfm(url: URL): Response {
+    if (!this.lastfmKeyWorks) return json({ message: 'Invalid API key', error: 10 }, 403);
+    if (url.searchParams.get('method') === 'artist.getTopTags') {
+      return json({ toptags: { tag: [{ name: 'Artist Tag', count: 100 }, { name: 'rare', count: 1 }] } });
+    }
+    const song = this.songs.find((s) => {
+      const entry = s.open ?? s.lastfm;
+      return entry?.title === url.searchParams.get('track') && entry.artist === url.searchParams.get('artist');
+    });
+    // Last.fm sends this error with the HTTP status 200.
+    if (!song) return json({ error: 6, message: 'Track not found' });
+    const entry = (song.open ?? song.lastfm)!;
+    return json({
+      track: {
+        name: entry.title, artist: { name: entry.artist }, url: 'https://www.last.fm/music/x', listeners: '1000',
+        toptags: { tag: [{ name: song.genre }] },
+        wiki: { summary: `A song about ${song.genre}. <a href="https://www.last.fm/x">Read more on Last.fm</a>` },
+      },
+    });
+  }
+
   #ai(body: any): Response {
     const text = JSON.stringify(body);
     this.aiRequests.push(text);
@@ -229,7 +257,7 @@ export class FakeWorld {
     if (body.tools) {
       const question: string = body.messages[0].content;
       this.searches.push(question);
-      const song = this.songs.find((s) => question.includes(s.title) || (s.open && question.includes(s.open.title)));
+      const song = this.songs.find((s) => [s.title, s.open?.title, s.lastfm?.title].some((title) => title && question.includes(title)));
       return song?.searched
         ? answer(`A ${song.genre} song.`, { annotations: [{ type: 'url_citation', url_citation: { url: 'https://example.com/song' } }] })
         : answer('NOT FOUND');

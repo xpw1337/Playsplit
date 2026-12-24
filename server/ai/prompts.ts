@@ -42,7 +42,7 @@ Return for each song:
 - summary: one sentence of 20 words or less that says what the song is and what it is about.
 - confidence: 0 to 1. This is your confidence that the description above is correct for this exact song.
 
-About the evidence: "music_database" is an entry of an open database that has a similar name. Its year can be the year of a later version, and its tags can come from a different song with the same name. If you know this exact song and the evidence does not agree, use your knowledge.
+About the evidence: "music_database" is an entry of an open database that has a similar name. Its year can be the year of a later version, and its tags and its "about" text can refer to a different song with the same name. If you know this exact song and the evidence does not agree, use your knowledge.
 
 Rules for the confidence value:
 - 0.9 or more: you know this exact song, or the evidence states its genre and its mood or subject clearly.

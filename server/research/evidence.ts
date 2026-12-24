@@ -6,7 +6,7 @@ import type { StoredSong } from '../splits/store.ts';
  *
  * The Spotify Developer Policy does not permit Spotify content in an AI model.
  * For a Spotify song, these functions thus use only the entry from the open
- * music databases. A Spotify song without such an entry never goes to the AI.
+ * music databases (MusicBrainz or Last.fm). A Spotify song without such an entry never goes to the AI.
  */
 
 export interface OpenEvidence {
@@ -16,6 +16,7 @@ export interface OpenEvidence {
   tags: string[];
   artist_tags: string[];
   artist_country?: string | undefined;
+  about?: string | undefined;
 }
 
 export interface Evidence {
@@ -36,6 +37,7 @@ export function buildEvidence(service: ServiceName, song: StoredSong): Evidence 
       tags: open.tags,
       artist_tags: open.artistTags,
       artist_country: open.artistCountry,
+      about: open.about,
     },
     web_notes: song.webNotes,
   };

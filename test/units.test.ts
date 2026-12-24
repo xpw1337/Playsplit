@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BadAnswerError, inBatches } from '../server/ai/openrouter.ts';
 import { loadConfig } from '../server/config.ts';
-import { pickBest } from '../server/research/openMusic.ts';
+import { Cache, openDb } from '../server/db.ts';
+import { cleanAbout } from '../server/research/lastfm.ts';
+import { OpenMusic, pickBest } from '../server/research/openMusic.ts';
 import { toFraction } from '../server/research/research.ts';
 import { artistSimilarity, cleanTitle, guessSongs, similarity } from '../server/research/text.ts';
 import { parseDuration } from '../server/services/youtube.ts';
@@ -97,4 +99,25 @@ test('nextQuotaReset is 5 minutes after midnight in California', () => {
 
 test('loadConfig refuses a missing secret', () => {
   assert.throws(() => loadConfig({}), /APP_SECRET/);
+});
+
+test('cleanAbout removes the HTML and the link of Last.fm', () => {
+  assert.equal(cleanAbout('A <b>sad</b>\n song. <a href="https://www.last.fm/x">Read more on Last.fm</a>.'), 'A sad song.');
+  assert.equal(cleanAbout(' <a href="https://www.last.fm/x">Read more on Last.fm</a>'), undefined);
+});
+
+test('Last.fm: the entry with more listeners shows which name is the artist', async (t) => {
+  const listeners: Record<string, string> = { 'Hello|Adele': '900000', 'Adele|Hello': '40' };
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    const url = new URL(input);
+    if (url.hostname === 'musicbrainz.org') return Response.json({ recordings: [] });
+    const [track, artist] = [url.searchParams.get('track')!, url.searchParams.get('artist')!];
+    return Response.json(url.searchParams.get('method') === 'artist.getTopTags'
+      ? { toptags: { tag: { name: 'Soul', count: 90 } } }
+      : { track: { name: track, artist: { name: artist }, listeners: listeners[`${track}|${artist}`], toptags: '' } });
+  });
+  const config = loadConfig({ APP_SECRET: 'x'.repeat(40), LASTFM_API_KEY: 'k' });
+  const music = new OpenMusic(config, new Cache(openDb(':memory:')), 0);
+  const song = await music.find([{ artist: 'Hello', title: 'Adele' }, { artist: 'Adele', title: 'Hello' }], 4);
+  assert.deepEqual([song?.artist, song?.title, song?.artistTags], ['Adele', 'Hello', ['soul']]);
 });

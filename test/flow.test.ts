@@ -312,3 +312,38 @@ test('a busy music database stops a Spotify split, and the retry completes it', 
   assert.equal(split.songs.filter((s) => s.profile).length, 5);
   assert.equal(split.notice, undefined);
 });
+
+const LASTFM = { LASTFM_API_KEY: 'lastfm-key' };
+
+test('Spotify: Last.fm supplies a song that is not in MusicBrainz', async () => {
+  const t = setup(LASTFM);
+  await t.login('spotify');
+  const split = await t.start('spotify');
+  const song = byTitle(split, 'Garden Lights');
+  assert.equal(song.problem, undefined);
+  assert.equal(song.profile!.confidence, 0.86, 'the web search also works with the name from Last.fm');
+  assert.deepEqual(song.profile!.sources.map((s) => s.label), ['Last.fm', 'example.com']);
+  assert.equal(byTitle(split, 'demo_final').problem, 'no_match', 'this song is in no database');
+
+  const requests = t.world.aiRequests.join();
+  assert.match(requests, /A song about rock\./);
+  assert.doesNotMatch(requests, /Read more on|SPOTIFYTEXT|spotify:|Secret Spotify Name|demo_final/);
+});
+
+test('Spotify: Last.fm replaces a busy MusicBrainz', async () => {
+  const t = setup(LASTFM);
+  await t.login('spotify');
+  t.world.musicBrainzDown = true;
+  const split = await t.start('spotify');
+  assert.equal(split.songs.filter((s) => s.profile).length, 6);
+  assert.match(split.notice!, /did not answer for 1 of the songs/, 'only the song that is in no database');
+});
+
+test('a wrong Last.fm key gives a clear message', async () => {
+  const t = setup(LASTFM);
+  await t.login('youtube');
+  t.world.lastfmKeyWorks = false;
+  const { id } = await t.call('/api/splits', { service: 'youtube', playlistId: 'PLsource' });
+  const failed = await t.waitFor(id, 'failed');
+  assert.match(failed.message!, /Last\.fm refused the API key/);
+});

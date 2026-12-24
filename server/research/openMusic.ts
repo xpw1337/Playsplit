@@ -3,17 +3,24 @@ import type { Config } from '../config.ts';
 import { sha256 } from '../crypto.ts';
 import type { Cache } from '../db.ts';
 import { ApiError, requestJson } from '../http.ts';
+import type { Source } from '../../shared/types.ts';
+import { Lastfm, type LastfmSong } from './lastfm.ts';
 import { artistSimilarity, cleanTitle, normalize, similarity } from './text.ts';
 
 const MUSICBRAINZ = 'https://musicbrainz.org/ws/2';
-const LASTFM = 'https://ws.audioscrobbler.com/2.0/';
 const KEEP_DAYS = 30;
 /** With this number of song tags, the less exact artist tags add nothing. */
 const ENOUGH_TAGS = 3;
+/** With Last.fm as the second source, the app does not wait long for a busy MusicBrainz. */
+const SHORT_ATTEMPTS = 4;
+/** After some songs in sequence without an answer, use only Last.fm for a short time. */
+const REST_AFTER = 3;
+const REST_MS = 60_000;
 
 /** A song as the open music databases describe it. */
 export interface OpenSong {
-  mbid: string;
+  /** Unique for each song in its database, for example "mb:..." or "lastfm:...". */
+  id: string;
   title: string;
   artist: string;
   /** The year of the oldest version, not of a remaster or a compilation. */
@@ -23,7 +30,9 @@ export interface OpenSong {
   /** Tags of the artist. These are less exact than the song tags. */
   artistTags: string[];
   artistCountry?: string | undefined;
-  hasLastfm: boolean;
+  /** A short text about the song from Last.fm. */
+  about?: string | undefined;
+  sources: Source[];
 }
 
 export interface SongQuery {
@@ -59,43 +68,111 @@ const phrase = (text: string) => `"${text.replace(/[\\"]/g, '\\$&')}"`;
 const creditOf = (r: Recording) =>
   (r['artist-credit'] ?? []).map((c) => (c.name ?? c.artist?.name ?? '') + (c.joinphrase ?? '')).join('');
 
-/** Finds songs in MusicBrainz, and adds tags from Last.fm if there is a key. */
+/** The first artist is sufficient. A list of all artists finds fewer entries. */
+const firstArtist = (query: SongQuery) => query.artist.split(',')[0]!.trim();
+
+const lastfmSource = (song: LastfmSong): Source => ({ label: 'Last.fm', url: song.url });
+
+/** Finds songs in MusicBrainz. Last.fm is the second source, if there is a key. */
 export class OpenMusic {
   #config: Config;
   #cache: Cache;
+  #lastfm: Lastfm | undefined;
   #turn: Promise<unknown> = Promise.resolve();
   #intervalMs: number;
-  #artists = new Map<string, Promise<Artist>>();
+  #artists = new Map<string, Promise<Artist | undefined>>();
+  #busyInSequence = 0;
+  #restUntil = 0;
 
   constructor(config: Config, cache: Cache, intervalMs = 1100) {
     this.#config = config;
     this.#cache = cache;
+    this.#lastfm = config.lastfmKey ? new Lastfm(config.lastfmKey) : undefined;
     this.#intervalMs = intervalMs;
   }
 
   /**
-   * Returns null if no entry is a good match. MusicBrainz frequently answers
-   * that it is busy. `attempts` is the maximum number of tries for each request.
+   * Finds the song for one of the possible names. Returns null if no database
+   * has a good match. Throws an error if MusicBrainz stays busy and Last.fm
+   * does not have the song. `attempts` is the maximum number of tries for each
+   * MusicBrainz request.
    */
-  async find(query: SongQuery, attempts: number): Promise<OpenSong | null> {
-    const key = `open:${this.#config.lastfmKey ? 'lastfm:' : ''}${sha256(
-      [query.isrc ?? '', normalize(query.artist), normalize(query.title)].join('|'),
-    )}`;
+  async find(guesses: SongQuery[], attempts: number): Promise<OpenSong | null> {
+    if (guesses.length === 0) return null;
+    const names = guesses.map((q) => [q.isrc ?? '', normalize(q.artist), normalize(q.title)].join('|'));
+    const key = `song:${this.#lastfm ? 'lastfm:' : ''}${sha256(names.join('||'))}`;
     const saved = this.#cache.get<OpenSong | null>(key);
     if (saved !== undefined) return saved;
 
-    const match = await this.#search(query, attempts);
-    const song = match && (await this.#describe(match, attempts));
-    this.#cache.set(key, song, song ? KEEP_DAYS : 3);
+    const first = this.#lastfm ? Math.min(attempts, SHORT_ATTEMPTS) : attempts;
+    let { song, busy } = await this.#findInMusicBrainz(guesses, this.#isResting() ? 0 : first);
+    if (!song) song = await this.#findInLastfm(guesses);
+    // Last.fm does not have the song, so MusicBrainz is the only hope. Use the other attempts.
+    if (!song && busy && attempts > first) {
+      ({ song, busy } = await this.#findInMusicBrainz(guesses, attempts - first));
+    }
+    if (!song && busy) throw busy;
+    // If MusicBrainz was busy, ask it again after some days. Its data is more complete.
+    this.#cache.set(key, song, song && !busy ? KEEP_DAYS : 3);
     return song;
+  }
+
+  /** True if a busy MusicBrainz is not a reason to stop the research. */
+  get hasSecondSource(): boolean {
+    return this.#lastfm !== undefined;
+  }
+
+  #isResting(): boolean {
+    return this.#lastfm !== undefined && Date.now() < this.#restUntil;
+  }
+
+  async #findInMusicBrainz(
+    guesses: SongQuery[], attempts: number,
+  ): Promise<{ song: OpenSong | null; busy?: ApiError }> {
+    if (attempts === 0) return { song: null, busy: new ApiError('MusicBrainz', 503, 'busy', 'MusicBrainz is busy.') };
+    try {
+      for (const query of guesses) {
+        const match = await this.#search(query, attempts);
+        this.#busyInSequence = 0;
+        if (match) return { song: await this.#describe(match) };
+      }
+      return { song: null };
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.service !== 'MusicBrainz') throw error;
+      if (++this.#busyInSequence >= REST_AFTER) {
+        this.#busyInSequence = 0;
+        this.#restUntil = Date.now() + REST_MS;
+      }
+      return { song: null, busy: error };
+    }
+  }
+
+  async #findInLastfm(guesses: SongQuery[]): Promise<OpenSong | null> {
+    const lastfm = this.#lastfm;
+    if (!lastfm) return null;
+    const found = await Promise.all(guesses.map((q) =>
+      q.artist ? lastfm.song(cleanTitle(q.title), firstArtist(q)) : undefined));
+    // Last.fm also has songs with the title and the artist in the wrong positions.
+    // The correct entry has more listeners.
+    const best = found.filter((song) => song !== undefined).sort((a, b) => b.listeners - a.listeners)[0];
+    if (!best) return null;
+    return {
+      id: `lastfm:${sha256(`${normalize(best.artist)}|${normalize(best.title)}`)}`,
+      title: best.title,
+      artist: best.artist,
+      tags: best.tags,
+      artistTags: best.tags.length < ENOUGH_TAGS ? await lastfm.artistTags(best.artist) : [],
+      about: best.about,
+      sources: [lastfmSource(best)],
+    };
   }
 
   async #search(query: SongQuery, attempts: number): Promise<Match | null> {
     const title = cleanTitle(query.title);
     if (query.artist) {
-      // The first artist is sufficient. A list of all artists finds fewer entries.
-      const artist = query.artist.split(',')[0]!.trim();
-      const found = await this.#recordings(`recording:${phrase(title)} AND artist:${phrase(artist)}`, attempts);
+      const found = await this.#recordings(
+        `recording:${phrase(title)} AND artist:${phrase(firstArtist(query))}`, attempts,
+      );
       const match = pickBest(found, { ...query, title }, 0.75);
       if (match) return match;
     }
@@ -112,43 +189,53 @@ export class OpenMusic {
     return answer.recordings ?? [];
   }
 
-  async #describe({ recording, year, tags: songTags }: Match, attempts: number): Promise<OpenSong> {
+  async #describe({ recording, year, tags: songTags }: Match): Promise<OpenSong> {
     const credit = recording['artist-credit']?.[0]?.artist;
-    const lastfm = await this.#lastfmTags(credit?.name ?? creditOf(recording), recording.title);
-    const tags = [...new Set([...lastfm, ...songTags])];
-    const artist = credit && tags.length < ENOUGH_TAGS ? await this.#artist(credit.id, attempts) : undefined;
+    const extra = await this.#lastfm?.song(cleanTitle(recording.title), credit?.name ?? creditOf(recording));
+    const tags = [...new Set([...(extra?.tags ?? []), ...songTags])];
+    const artist = credit && tags.length < ENOUGH_TAGS ? await this.#artist(credit.id) : undefined;
     return {
-      mbid: recording.id,
+      id: `mb:${recording.id}`,
       title: recording.title,
       artist: creditOf(recording),
       year,
       tags,
       artistTags: artist ? [...new Set([...topTags(artist.genres, 6), ...topTags(artist.tags, 6)])] : [],
       artistCountry: artist?.country ?? undefined,
-      hasLastfm: lastfm.length > 0,
+      about: extra?.about,
+      sources: [
+        { label: 'MusicBrainz', url: `https://musicbrainz.org/recording/${recording.id}` },
+        ...(extra ? [lastfmSource(extra)] : []),
+      ],
     };
   }
 
   /** Songs of the same artist, at the same time, use one request. */
-  #artist(id: string, attempts: number): Promise<Artist> {
+  #artist(id: string): Promise<Artist | undefined> {
     let running = this.#artists.get(id);
     if (!running) {
-      running = this.#loadArtist(id, attempts).finally(() => this.#artists.delete(id));
+      running = this.#loadArtist(id).finally(() => this.#artists.delete(id));
       this.#artists.set(id, running);
     }
     return running;
   }
 
-  async #loadArtist(id: string, attempts: number): Promise<Artist> {
+  /** The artist data is only an addition, so a busy MusicBrainz does not stop the song. */
+  async #loadArtist(id: string): Promise<Artist | undefined> {
     const key = `artist:${id}`;
     const saved = this.#cache.get<Artist>(key);
     if (saved) return saved;
-    const { country, genres, tags } = await this.#musicBrainz<Artist>(
-      `artist/${id}`, { inc: 'genres+tags' }, attempts,
-    );
-    const artist: Artist = { country: country ?? null, genres: genres ?? [], tags: tags ?? [] };
-    this.#cache.set(key, artist, KEEP_DAYS);
-    return artist;
+    try {
+      const { country, genres, tags } = await this.#musicBrainz<Artist>(
+        `artist/${id}`, { inc: 'genres+tags' }, SHORT_ATTEMPTS,
+      );
+      const artist: Artist = { country: country ?? null, genres: genres ?? [], tags: tags ?? [] };
+      this.#cache.set(key, artist, KEEP_DAYS);
+      return artist;
+    } catch (error) {
+      if (error instanceof ApiError) return undefined;
+      throw error;
+    }
   }
 
   /**
@@ -176,22 +263,6 @@ export class OpenMusic {
         if (!(error instanceof ApiError) || !error.temporary || attempt + 1 >= attempts) throw error;
         await sleep(Math.min(error.retryAfterMs ?? this.#intervalMs, 30_000));
       }
-    }
-  }
-
-  /** Last.fm only adds data. If it does not answer, the research continues. */
-  async #lastfmTags(artist: string, track: string): Promise<string[]> {
-    const key = this.#config.lastfmKey;
-    if (!key || !artist) return [];
-    const params = { method: 'track.getTopTags', artist, track, autocorrect: '1', api_key: key, format: 'json' };
-    try {
-      const answer = await requestJson<{ toptags?: { tag?: Tag[] } }>(
-        'Last.fm', `${LASTFM}?${new URLSearchParams(params)}`, { retries: 1 },
-      );
-      return topTags((answer.toptags?.tag ?? []).filter((t) => t.count >= 5), 12).map((t) => t.toLowerCase());
-    } catch (error) {
-      if (error instanceof ApiError) return [];
-      throw error;
     }
   }
 }

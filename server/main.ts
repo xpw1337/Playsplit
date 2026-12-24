@@ -54,6 +54,7 @@ server.listen(port, host, () => {
     !config.oauth.youtube && 'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (YouTube)',
     !config.oauth.spotify && 'SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET (Spotify)',
     !config.openRouterKey && 'OPENROUTER_API_KEY (AI)',
+    !config.lastfmKey && 'LASTFM_API_KEY (second music database, recommended for Spotify)',
   ].filter(Boolean);
   for (const name of missing) console.log(`  Not configured: ${name}`);
 
