@@ -2,7 +2,7 @@ import { CONFIDENCE_LIMIT, type ServiceName, type SongProfile, type Source } fro
 import { inBatches, type OpenRouter } from '../ai/openrouter.ts';
 import { profilePrompt, profileSchema, searchQuestion } from '../ai/prompts.ts';
 import type { Cache } from '../db.ts';
-import { ApiError, mapLimit } from '../http.ts';
+import { ApiError, forEachLimit } from '../http.ts';
 import type { StoredSong } from '../splits/store.ts';
 import { buildEvidence, safeName } from './evidence.ts';
 import type { OpenMusic } from './openMusic.ts';
@@ -46,7 +46,7 @@ export async function researchSongs(
   let inSequence = 0;
   const maxFailures = tools.openMusic.hasSecondSource ? Infinity : MAX_FAILURES;
   report(findLabel, 0, open.length);
-  await mapLimit(open, 6, async (song) => {
+  await forEachLimit(open, 6, async (song) => {
     if (song.open === undefined && inSequence < maxFailures) {
       try {
         song.open = (await findOpenSong(service, song, tools.openMusic)) ?? undefined;
@@ -83,7 +83,7 @@ export async function researchSongs(
   let searched = 0;
   const label = 'Search the web for the songs that are not clear';
   report(label, 0, unclear.length);
-  await mapLimit(unclear, 4, async (song) => {
+  await forEachLimit(unclear, 4, async (song) => {
     const name = safeName(service, song);
     if (name) {
       const { text, sources } = await tools.ai.search(searchQuestion(name.title, name.artist)).catch((error) => {

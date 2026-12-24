@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { BadAnswerError, inBatches } from '../server/ai/openrouter.ts';
 import { loadConfig } from '../server/config.ts';
 import { Cache, openDb } from '../server/db.ts';
+import { forEachLimit } from '../server/http.ts';
 import { cleanAbout } from '../server/research/lastfm.ts';
 import { OpenMusic, pickBest } from '../server/research/openMusic.ts';
 import { toFraction } from '../server/research/research.ts';
@@ -120,4 +121,25 @@ test('Last.fm: the entry with more listeners shows which name is the artist', as
   const music = new OpenMusic(config, new Cache(openDb(':memory:')), 0);
   const song = await music.find([{ artist: 'Hello', title: 'Adele' }, { artist: 'Adele', title: 'Hello' }], 4);
   assert.deepEqual([song?.artist, song?.title, song?.artistTags], ['Adele', 'Hello', ['soul']]);
+});
+
+test('after an error, no old work continues', async () => {
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 10));
+  for (const run of [
+    (work: (n: number) => Promise<void>) => forEachLimit([1, 2, 3, 4, 5, 6], 3, work),
+    (work: (n: number) => Promise<void>) => inBatches([1, 2, 3, 4, 5, 6], 1, ([n]) => work(n!)),
+  ]) {
+    const started: number[] = [];
+    let running = 0;
+    await assert.rejects(run(async (n) => {
+      started.push(n);
+      if (n === 1) throw new Error('stop');
+      running++;
+      await wait();
+      running--;
+    }), /stop/);
+    assert.equal(running, 0, 'the function waits for the work in progress');
+    await wait();
+    assert.deepEqual(started, [1, 2, 3], 'no new work starts');
+  }
 });

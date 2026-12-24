@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Config } from '../config.ts';
-import { ApiError, requestJson } from '../http.ts';
+import { ApiError, requestJson, runWorkers } from '../http.ts';
 import type { Source } from '../../shared/types.ts';
 
 const URL_CHAT = 'https://openrouter.ai/api/v1/chat/completions';
@@ -108,21 +108,22 @@ export async function inBatches<T>(items: T[], size: number, work: (batch: T[]) 
   const failed: T[] = [];
   const queue: T[][] = [];
   for (let i = 0; i < items.length; i += size) queue.push(items.slice(i, i + size));
-  const worker = async () => {
-    for (let batch = queue.shift(); batch; batch = queue.shift()) {
-      try {
-        await work(batch);
-      } catch (error) {
-        if (!(error instanceof BadAnswerError)) throw error;
-        if (batch.length === 1) {
-          failed.push(batch[0]!);
-        } else {
-          const middle = Math.ceil(batch.length / 2);
-          queue.unshift(batch.slice(0, middle), batch.slice(middle));
-        }
+  const run = async (batch: T[]) => {
+    try {
+      await work(batch);
+    } catch (error) {
+      if (!(error instanceof BadAnswerError)) throw error;
+      if (batch.length === 1) {
+        failed.push(batch[0]!);
+      } else {
+        const middle = Math.ceil(batch.length / 2);
+        queue.unshift(batch.slice(0, middle), batch.slice(middle));
       }
     }
   };
-  await Promise.all([worker(), worker(), worker()]);
+  await runWorkers(3, () => {
+    const batch = queue.shift();
+    return batch && run(batch);
+  });
   return failed;
 }

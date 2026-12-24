@@ -118,16 +118,34 @@ export async function requestJson<T>(service: string, url: string, options: Requ
   }
 }
 
-/** Runs `work` on all items, with a maximum number of them at the same time. */
-export async function mapLimit<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length);
-  let next = 0;
+/**
+ * Runs the work that `next` supplies, with a maximum number of operations at
+ * the same time. `next` returns undefined when there is no more work.
+ *
+ * After an error, no new work starts, and the function waits for the work in
+ * progress before it throws. Old work thus cannot change data during a retry.
+ */
+export async function runWorkers(count: number, next: () => Promise<void> | undefined): Promise<void> {
+  let failed = false;
   const worker = async () => {
-    while (next < items.length) {
-      const index = next++;
-      results[index] = await work(items[index]!);
+    try {
+      while (!failed) {
+        const work = next();
+        if (!work) return;
+        await work;
+      }
+    } catch (error) {
+      failed = true;
+      throw error;
     }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
+  const results = await Promise.allSettled(Array.from({ length: count }, worker));
+  const error = results.find((r) => r.status === 'rejected');
+  if (error) throw error.reason;
+}
+
+/** Runs `work` on all items, with a maximum number of them at the same time. */
+export function forEachLimit<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  let index = 0;
+  return runWorkers(limit, () => (index < items.length ? work(items[index++]!) : undefined));
 }
