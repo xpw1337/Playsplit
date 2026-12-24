@@ -1,4 +1,4 @@
-@import '@fontsource-variable/familjen-grotesk';
+@import '@fontsource-variable/reddit-sans';
 
 /*
  * Two color rules for the full app:
@@ -58,7 +58,7 @@
 * { box-sizing: border-box; }
 /* The space for the fixed bars, so they never cover the control that has the focus. */
 html { scroll-padding: 64px 0 104px; }
-body { margin: 0; overflow-x: clip; background: var(--page); color: var(--ink); font: 400 1rem/1.45 'Familjen Grotesk Variable', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+body { margin: 0; overflow-x: clip; background: var(--page); color: var(--ink); font: 400 1rem/1.45 'Reddit Sans Variable', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 h1, h2, h3 { font-weight: 700; line-height: 1.15; letter-spacing: -0.015em; text-wrap: balance; margin: 0; }
 h1 { font-size: clamp(1.75rem, 4.5vw, 2.5rem); }
 h2 { font-size: 1.375rem; margin-bottom: 0.75rem; }
@@ -203,6 +203,7 @@ details[open] > summary::before { rotate: 45deg; margin-bottom: 0.2rem; }
 .title h1 { margin-bottom: 0.25rem; overflow-wrap: anywhere; }
 .title p { margin-bottom: 0.15rem; }
 .basis b { color: var(--ink); }
+.title p a, .title p button { white-space: nowrap; }
 .step-now { display: none; }
 .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 1.4rem 0 1.75rem; }
 .steps li { counter-increment: step; color: var(--soft); }
@@ -300,6 +301,8 @@ fieldset small { font-weight: 500; color: var(--soft); font-size: 0.875rem; }
 }
 
 @media (max-width: 720px) {
+  /* Thin text is difficult to read on a small screen. */
+  body { font-weight: 430; }
   .page { padding: 1.1rem 1rem 3rem; }
   .topbar { padding: 0.55rem 1rem; }
   .topbar nav { gap: 0.9rem; }
@@ -321,7 +324,9 @@ fieldset small { font-weight: 500; color: var(--soft); font-size: 0.875rem; }
   kbd { display: none; }
   .search { flex-basis: 100%; }
   .order { flex: 1; }
-  .switch button { padding: 0 0.75rem; }
+  .switch button { padding: 0 0.6rem; }
+  .tools { gap: 0.6rem; }
+  .order select { padding: 0.4rem 0.35rem; }
   .order span { display: none; }
   .order select { width: 100%; }
   .results { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
