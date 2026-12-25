@@ -3,9 +3,9 @@
   "version": "2.0.0",
   "type": "module",
   "scripts": {
-    "dev": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env --watch-path=server --watch-path=shared server/main.ts --dev",
+    "dev": "node --disable-warning=ExperimentalWarning --watch-path=server --watch-path=shared server/main.ts --dev",
     "build": "tsc && vite build",
-    "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env server/main.ts",
+    "start": "node --disable-warning=ExperimentalWarning server/main.ts",
     "typecheck": "tsc",
     "test": "node --disable-warning=ExperimentalWarning --test \"test/**/*.test.ts\""
   },

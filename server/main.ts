@@ -6,6 +6,10 @@ import { createApp } from './app.ts';
 import { loadConfig, type Config } from './config.ts';
 import { openDb, removeExpired } from './db.ts';
 
+// Do not use --env-file for this. With it, --watch-path also watches the folder of .env,
+// and each change in the database starts the server again.
+if (existsSync('.env')) process.loadEnvFile();
+
 let config: Config;
 try {
   config = loadConfig(process.env);

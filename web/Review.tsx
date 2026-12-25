@@ -128,8 +128,8 @@ function Decisions({ songs, more, groups, choiceOf, drafts, setDrafts }: {
     <section className="panel decisions">
       <h2>{plural(songs.length, 'item')} {songs.length === 1 ? 'needs' : 'need'} your decision</h2>
       <p>
-        The app is less than {percent(CONFIDENCE_LIMIT)} sure what {songs.length === 1 ? 'this is' : 'these are'}.
-        {more && ' It is least sure about these.'}
+        {more ? 'These are the songs that the app is least sure about.'
+          : `The app is less than ${percent(CONFIDENCE_LIMIT)} sure what ${songs.length === 1 ? 'this is' : 'these are'}.`}
         {hasGuess && ' The best guess is selected. Change what is wrong.'}
       </p>
       <ul>
