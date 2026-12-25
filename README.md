@@ -8,7 +8,7 @@ Playsplit splits one large YouTube or Spotify playlist into smaller playlists. A
 2. **Select a playlist** from the list of your playlists.
 3. **The app examines each song.** It looks in free music databases first. It searches the web only for the songs that are not clear. Each song gets a confidence value.
 4. **Select how to split.** Use one of the recommendations, or type your own idea. The AI tells you if your idea works for this playlist. It also tells you which items do not fit, for example a podcast or a deleted video.
-5. **Review.** If the confidence for a song is below 80%, you decide where it goes. The best guess is already selected, so you change only what is wrong. For each song you can see why it is in a sub-playlist, move it, and undo the last change.
+5. **Review.** You decide about the songs with the lowest confidence, 10 at most. The best guess is already selected, so you change only what is wrong. The app shows the other songs below 80% in a list. You can edit them or ignore them. If the app has no guess for a song in this list, it leaves the song out. For each song you can see why it is in a sub-playlist, move it, and undo the last change.
 6. **Create.** The app creates private playlists and adds the songs. It does not change the original playlist.
 
 ## Set up
@@ -55,7 +55,7 @@ Make a key at [openrouter.ai/keys](https://openrouter.ai/keys) and add some cred
 
 ### 5. Last.fm (recommended for Spotify)
 
-Make a free key at [last.fm/api/account/create](https://www.last.fm/api/account/create). Last.fm is the second music database. The app uses it if MusicBrainz is busy or does not have a song. It also adds tags and a short text about the song. Without this key, more Spotify songs go to your manual list.
+Make a free key at [last.fm/api/account/create](https://www.last.fm/api/account/create). Last.fm is the second music database. The app uses it if MusicBrainz is busy or does not have a song. It also adds tags and a short text about the song. Without this key, the app knows nothing about more of your Spotify songs.
 
 ### 6. Optional values
 
@@ -94,7 +94,7 @@ To use a different address, change `BASE_URL` and the two redirect URIs. If you 
 
 ## Spotify and AI
 
-The [Spotify Developer Policy](https://developer.spotify.com/policy) does not permit Spotify content in an AI model. Playsplit thus finds each Spotify song in MusicBrainz or Last.fm, and sends only the data from these databases to the AI. A song that is in neither database goes to your manual list. [`server/research/evidence.ts`](server/research/evidence.ts) applies this rule, and a test examines it.
+The [Spotify Developer Policy](https://developer.spotify.com/policy) does not permit Spotify content in an AI model. Playsplit thus finds each Spotify song in MusicBrainz or Last.fm, and sends only the data from these databases to the AI. For a song that is in neither database, the app has no guess. You decide about 10 of these songs at most, and the app leaves the others out. [`server/research/evidence.ts`](server/research/evidence.ts) applies this rule, and a test examines it.
 
 This decreases the policy risk, but Spotify did not confirm that it is sufficient. The policy has other rules too. For example, it asks for a privacy policy for your users, and it limits products that combine Spotify with content from a different service. Read the policy before you give the app to other persons.
 

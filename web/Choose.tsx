@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CONFIDENCE_LIMIT, type GroupIdea, type SplitView } from '../shared/types.ts';
+import { CONFIDENCE_LIMIT, MAX_DECISIONS, type GroupIdea, type SplitView } from '../shared/types.ts';
 import type { PartProps } from './SplitPage.tsx';
 import { groupStyle, nameOf, percent, plural, PROBLEM } from './ui.tsx';
 
@@ -91,7 +91,7 @@ function Idea({ split, act, busy, checking }: Omit<PartProps, 'error'> & { check
   );
 }
 
-/** Says which items are not clear now, with the same numbers as the review. */
+/** Says which items are not clear now. */
 function NotClear({ split }: { split: SplitView }) {
   const unclear = split.songs.filter((s) =>
     s.problem !== 'unavailable' && (s.problem || !s.profile || s.profile.confidence < CONFIDENCE_LIMIT));
@@ -100,7 +100,9 @@ function NotClear({ split }: { split: SplitView }) {
   const reasons = new Map(split.recommendation?.outliers.map((o) => [o.key, o.reason]));
   const odd = split.songs.filter((s) => reasons.has(s.key) && !keys.has(s.key) && s.problem !== 'unavailable');
   const parts = [
-    unclear.length && `${plural(unclear.length, 'item')} will need your decision`,
+    unclear.length > MAX_DECISIONS
+      ? `${unclear.length} items are not clear, and you will decide about ${MAX_DECISIONS} of them`
+      : unclear.length && `${plural(unclear.length, 'item')} will need your decision`,
     odd.length && `${plural(odd.length, 'song')} possibly ${odd.length === 1 ? 'does' : 'do'} not fit`,
     gone.length && `${plural(gone.length, 'item')} ${gone.length === 1 ? 'is' : 'are'} not available`,
   ].filter(Boolean);

@@ -3,7 +3,7 @@ import { ReconnectError, services, type Accounts } from '../accounts.ts';
 import { BadAnswerError } from '../ai/openrouter.ts';
 import { ApiError } from '../http.ts';
 import { researchSongs, type ResearchFailures, type ResearchTools } from '../research/research.ts';
-import { assignSongs, checkBasis, recommend } from './curate.ts';
+import { assignSongs, checkBasis, recommend, selectDecisions } from './curate.ts';
 import { SplitGoneError, type Split, type SplitStore, type Step, type StoredSong } from './store.ts';
 import { PauseError, toPause, writePlaylists } from './write.ts';
 
@@ -113,6 +113,7 @@ export class Runner {
       const report = this.#reporter(split);
       await assignSongs(split.service, split.songs, split.plan!, this.#tools.ai, (done, total) =>
         report('Sorting the songs', done, total));
+      selectDecisions(split.songs);
       split.status = 'review';
     },
 
@@ -161,7 +162,7 @@ function describeFailures({ database, search }: ResearchFailures): string | unde
     search && `The web search did not work for ${search} of the songs.`,
   ].filter(Boolean);
   if (parts.length === 0) return undefined;
-  return `${parts.join(' ')} You will possibly need to decide about more songs yourself.`;
+  return `${parts.join(' ')} The app is possibly less sure about these songs.`;
 }
 
 const NAMES: Record<string, string> = { youtube: 'YouTube', spotify: 'Spotify' } satisfies Record<ServiceName, string>;

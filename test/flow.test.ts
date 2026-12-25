@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { needsDecision, type ServiceName, type SplitView } from '../shared/types.ts';
+import { isOptional, needsDecision, type ServiceName, type SplitView } from '../shared/types.ts';
 import { createApp } from '../server/app.ts';
 import { loadConfig } from '../server/config.ts';
 import { openDb } from '../server/db.ts';
-import { FakeWorld, TEST_ENV } from './fakes.ts';
+import { FakeWorld, SONGS, TEST_ENV } from './fakes.ts';
 
 const realFetch = globalThis.fetch;
 afterEach(() => void (globalThis.fetch = realFetch));
@@ -362,6 +362,49 @@ test('review: a selection stays after a reload, and after "Undo"', async () => {
 
   await t.call(`/api/splits/${id}/draft`, { choices: [] });
   assert.equal(draftOf(await t.call(`/api/splits/${id}`)), undefined);
+});
+
+test('review: the user decides about the 10 least certain songs, and the others are optional', async () => {
+  const t = setup();
+  // The confidence decreases from 0.69 to 0.3, so the first songs of the playlist are not the least certain.
+  const takes = Array.from({ length: 14 }, (_, i) => ({
+    id: `t${i}`, title: `Take number ${String.fromCharCode(65 + i)}`, artist: 'someone', genre: 'jazz', confidence: (69 - i * 3) / 100,
+  }));
+  t.world.songs = [...SONGS, ...takes];
+  t.world.source = t.world.songs.map((s) => s.id);
+  await t.login('youtube');
+  const { id } = await t.start('youtube');
+  await t.call(`/api/splits/${id}/choose`, { option: 0 });
+  const review = await t.waitFor(id, 'review');
+
+  const letters = (split: SplitView, rule: typeof isOptional) =>
+    split.songs.filter(rule).map((s) => s.title.replace('Take number ', '')).join(' ');
+  assert.equal(letters(review, needsDecision), 'demo_final_2 (bedroom take) F G H I J K L M N');
+  assert.equal(letters(review, isOptional), 'A B C D E');
+  // The app is sure that this is not music, so it leaves the item out and does not ask.
+  const talk = byTitle(review, 'tune a guitar');
+  assert.ok(!needsDecision(talk) && !isOptional(talk) && !talk.assignment);
+
+  assert.equal((await t.request(`/api/splits/${id}/write`, {})).status, 409);
+  const choices = review.songs.filter(needsDecision).map((s) => ({ key: s.key, groupId: null }));
+  const accepted: SplitView = await t.call(`/api/splits/${id}/assign`, { choices });
+  assert.equal(letters(accepted, needsDecision), '', 'no other song takes the place of an accepted song');
+  assert.equal(letters(accepted, isOptional), 'A B C D E');
+
+  const undone: SplitView = await t.call(`/api/splits/${id}/undo`, {});
+  assert.equal(undone.songs.filter(needsDecision).length, 10);
+  await t.call(`/api/splits/${id}/assign`, { choices });
+
+  // The user changes one of the optional songs and ignores the others.
+  const edited: SplitView = await t.call(`/api/splits/${id}/assign`, {
+    choices: [{ key: byTitle(accepted, 'Take number A').key, groupId: 'g1' }],
+  });
+  assert.equal(letters(edited, isOptional), 'B C D E');
+  await t.call(`/api/splits/${id}/write`, {});
+  await t.waitFor(id, 'done');
+  assert.deepEqual(t.world.youtube.slice(1).map((p) => p.items), [
+    ['v1', 'v2', 'v6', 't0'], ['v3', 'v4'], ['v5', 't1', 't2', 't3', 't4'],
+  ]);
 });
 
 test('the split list shows the basis and the sizes, and the song names are clean', async () => {

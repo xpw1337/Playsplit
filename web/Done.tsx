@@ -1,7 +1,13 @@
 import type { RefObject } from 'react';
-import type { SplitView } from '../shared/types.ts';
+import type { Song, SplitView } from '../shared/types.ts';
 import { Shelf } from './Shelf.tsx';
 import { Cover, groupStyle, inGroup, nameOf, plural, PROBLEM, SERVICE } from './ui.tsx';
+
+function whyMissing(song: Song): string {
+  if (song.problem) return PROBLEM[song.problem];
+  if (song.assignment?.by === 'user') return 'You left this song out.';
+  return song.assignment?.reason || PROBLEM.not_analyzed;
+}
 
 export function Done({ split, heading }: { split: SplitView; heading: RefObject<HTMLHeadingElement | null> }) {
   const made = split.plan!.groups.map((group, index) => ({ group, index, songs: inGroup(split, group).filter((s) => s.written) }))
@@ -44,7 +50,7 @@ export function Done({ split, heading }: { split: SplitView; heading: RefObject<
           <summary>{plural(missing.length, 'item')} not included</summary>
           <ul>
             {missing.map((s) => (
-              <li key={s.key}><b>{nameOf(s)}</b>. {s.problem ? PROBLEM[s.problem] : 'You left this song out.'}</li>
+              <li key={s.key}><b>{nameOf(s)}</b>. {whyMissing(s)}</li>
             ))}
           </ul>
         </details>

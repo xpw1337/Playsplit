@@ -1,5 +1,7 @@
 import { Fragment, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { CONFIDENCE_LIMIT, needsDecision, type Choice, type Group, type Song } from '../shared/types.ts';
+import {
+  CONFIDENCE_LIMIT, confidenceOf, isOptional, needsDecision, type Choice, type Group, type Song,
+} from '../shared/types.ts';
 import { post } from './api.ts';
 import type { PartProps } from './SplitPage.tsx';
 import { Cover, groupStyle, nameOf, percent, plural, PROBLEM, SERVICE, useSlashKey } from './ui.tsx';
@@ -26,7 +28,8 @@ export function Review({ split, act, busy, error }: PartProps) {
   const groups = split.plan!.groups;
   const open = split.songs.filter(needsDecision);
   const settled = split.songs.filter((s) => !needsDecision(s) && s.problem !== 'unavailable');
-  const included = settled.filter((s) => s.assignment!.groupId);
+  const included = settled.filter((s) => s.assignment?.groupId);
+  const optional = split.songs.filter(isOptional).sort((a, b) => confidenceOf(a) - confidenceOf(b));
   const used = groups.filter((g) => included.some((s) => s.assignment!.groupId === g.id));
   const missing = split.songs.filter((s) => s.problem === 'unavailable' || (!needsDecision(s) && !s.assignment?.groupId));
 
@@ -57,6 +60,11 @@ export function Review({ split, act, busy, error }: PartProps) {
     if (path === 'rename') setRenameFailed(!worked);
     return worked;
   };
+  const place: Place = (song, groupId) => {
+    const target = groups.find((g) => g.id === groupId);
+    return change('assign', { choices: [{ key: song.key, groupId }] },
+      target ? `Moved "${song.title}" to ${target.name}.` : `Left out "${song.title}".`);
+  };
   const accept = async () => {
     // "Create" appears at the same position. A double click must not start it.
     setPause(true);
@@ -69,7 +77,7 @@ export function Review({ split, act, busy, error }: PartProps) {
 
   return (
     <>
-      {open.length > 0 && <Decisions songs={open} groups={groups} choiceOf={choiceOf} drafts={drafts} setDrafts={draft} />}
+      {open.length > 0 && <Decisions songs={open} more={optional.length > 0} groups={groups} choiceOf={choiceOf} drafts={drafts} setDrafts={draft} />}
 
       {/* This bar is always at the bottom of the screen. In the Tab order, it comes directly after the decisions. */}
       <div className="bar">
@@ -91,23 +99,27 @@ export function Review({ split, act, busy, error }: PartProps) {
         )}
       </div>
 
+      {optional.length > 0 && <NotSure songs={optional} other={open.length > 0} groups={groups} place={place} />}
+
       <section>
         <h2>{plural(included.length, 'song')} sorted{missing.length > 0 && `, ${missing.length} not included`}</h2>
-        <SongTable groups={groups} included={included} missing={missing} change={change} renameError={renameFailed ? error : undefined} />
+        <SongTable groups={groups} included={included} missing={missing} change={change} place={place} renameError={renameFailed ? error : undefined} />
       </section>
     </>
   );
 }
 
 type Change = (path: string, body: unknown, done: string) => Promise<boolean>;
+/** Puts one song in a sub-playlist. groupId null = leave the song out. */
+type Place = (song: Song, groupId: string | null) => Promise<boolean>;
 
 // --- The songs that need a decision ---
 
 const guessOf = (song: Song) => (song.problem === 'not_music' ? null : song.assignment?.groupId);
 
 /** The best guess is already selected, so the user changes only what is wrong. */
-function Decisions({ songs, groups, choiceOf, drafts, setDrafts }: {
-  songs: Song[]; groups: Group[]; choiceOf: (song: Song) => string | null | undefined;
+function Decisions({ songs, more, groups, choiceOf, drafts, setDrafts }: {
+  songs: Song[]; more: boolean; groups: Group[]; choiceOf: (song: Song) => string | null | undefined;
   drafts: Drafts; setDrafts: (drafts: Drafts) => void;
 }) {
   const hasGuess = songs.some((s) => guessOf(s) !== undefined);
@@ -117,6 +129,7 @@ function Decisions({ songs, groups, choiceOf, drafts, setDrafts }: {
       <h2>{plural(songs.length, 'item')} {songs.length === 1 ? 'needs' : 'need'} your decision</h2>
       <p>
         The app is less than {percent(CONFIDENCE_LIMIT)} sure what {songs.length === 1 ? 'this is' : 'these are'}.
+        {more && ' It is least sure about these.'}
         {hasGuess && ' The best guess is selected. Change what is wrong.'}
       </p>
       <ul>
@@ -159,11 +172,64 @@ function Decisions({ songs, groups, choiceOf, drafts, setDrafts }: {
   );
 }
 
+// --- The other songs that the app is not sure about ---
+
+/** The user can ignore this list. It shows the controls only after the user asks for them. */
+function NotSure({ songs, other, groups, place }: { songs: Song[]; other: boolean; groups: Group[]; place: Place }) {
+  const [editing, setEditing] = useState(false);
+  const [all, setAll] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const firstRows = FIRST_ROWS[usePhone() ? 'phone' : 'desktop'];
+  const short = !all && songs.length > firstRows + 1;
+  const rows = short ? songs.slice(0, firstRows) : songs;
+  const leftOut = songs.filter((s) => !s.assignment?.groupId).length;
+
+  const move: Move = async (song, groupId, byKey) => {
+    const index = rows.indexOf(song);
+    const next = rows[index + 1] ?? rows[index - 1];
+    await place(song, groupId);
+    // The song goes away from this list. Keep the keyboard on the song after it.
+    if (byKey) requestAnimationFrame(() => (document.getElementById(`edit-${next?.key}`) ?? button.current)?.focus());
+  };
+
+  return (
+    <section>
+      <div className="not-sure">
+        <h2>{plural(songs.length, other ? 'other song' : 'song')} with low confidence</h2>
+        <button ref={button} className="button small" onClick={() => setEditing(!editing)}>{editing ? 'Stop editing' : 'Edit these songs'}</button>
+      </div>
+      <p className="muted">
+        You can ignore this list. The app is less than {percent(CONFIDENCE_LIMIT)} sure about these songs, so it uses its best guess.
+        {leftOut > 0 && ` It has no guess for ${leftOut} of them and leaves ${leftOut === 1 ? 'it' : 'them'} out.`}
+      </p>
+      <table className="songs">
+        <thead>
+          <tr>
+            <th scope="col">Song</th>
+            <th scope="col">Sub-playlist</th>
+            <th scope="col">Sure</th>
+            <th scope="col"><span className="sr">Reason</span></th>
+            <th scope="col"><span className="sr">Move</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((song) => <SongRow key={song.key} song={song} groups={groups} move={editing ? move : undefined} list="edit" flat />)}
+          {short && (
+            <tr className="more"><td colSpan={5}>
+              <button className="link" onClick={() => setAll(true)}>Show all {songs.length} songs with low confidence</button>
+            </td></tr>
+          )}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 // --- The table ---
 
 /** By default the songs are in their sub-playlists. All other orders sort across the full list. */
-function SongTable({ groups, included, missing, change, renameError }: {
-  groups: Group[]; included: Song[]; missing: Song[]; change: Change; renameError: string | undefined;
+function SongTable({ groups, included, missing, change, place, renameError }: {
+  groups: Group[]; included: Song[]; missing: Song[]; change: Change; place: Place; renameError: string | undefined;
 }) {
   const [text, setText] = useState('');
   const [order, setOrder] = useState<Order>('playlist');
@@ -181,9 +247,7 @@ function SongTable({ groups, included, missing, change, renameError }: {
   const { compare } = ORDER[order];
 
   const move: Move = async (song, groupId, byKey) => {
-    const target = groups.find((g) => g.id === groupId);
-    await change('assign', { choices: [{ key: song.key, groupId }] },
-      target ? `Moved "${song.title}" to ${target.name}.` : `Left out "${song.title}".`);
+    await place(song, groupId);
     // The song is now in a different part of the table. Keep the keyboard on it.
     if (byKey) requestAnimationFrame(() => (document.getElementById(`move-${song.key}`) ?? field.current)?.focus());
   };
@@ -301,24 +365,27 @@ function GroupName({ group, count, rename, error }: {
 
 type Move = (song: Song, groupId: string | null, byKey: boolean) => Promise<void>;
 
-function SongRow({ song, groups, move, flat }: { song: Song; groups: Group[]; move: Move; flat?: boolean }) {
+/** Without `move`, the row only shows the song. `list` keeps the IDs unique, because a song can be in two lists. */
+function SongRow({ song, groups, move, list = 'move', flat }: {
+  song: Song; groups: Group[]; move: Move | undefined; list?: 'move' | 'edit'; flat?: boolean;
+}) {
   const [why, setWhy] = useState(false);
   const a = song.assignment;
   const p = song.profile;
   const available = song.problem !== 'unavailable';
   const index = groups.findIndex((g) => g.id === a?.groupId);
-  const color = flat ? groupStyle(index) : undefined;
+  const color = flat && index >= 0 ? groupStyle(index) : undefined;
   const style = song.problem === 'not_music' ? 'Not a song' : [p?.genres[0], p?.era !== 'unknown' && p?.era].filter(Boolean).join(', ');
   return (
     <Fragment>
       <tr className={why ? 'song opened' : 'song'} style={color}>
         <td className="c-song"><div><Cover src={song.image} /><span><b>{song.title}</b> <span className="muted">{song.artist}</span></span></div></td>
-        <td className={flat ? 'c-style c-group' : 'c-style muted'}>{flat ? <><i className="dot" />{groups[index]?.name}</> : available ? style : PROBLEM.unavailable}</td>
-        <td className="c-sure">{a?.by === 'user' ? <span className="tag">Your choice</span> : a && percent(a.confidence)}</td>
+        <td className={flat ? 'c-style c-group' : 'c-style muted'}>{flat ? <><i className={index < 0 ? 'dot out' : 'dot'} />{groups[index]?.name ?? 'Not included'}</> : available ? style : PROBLEM.unavailable}</td>
+        <td className="c-sure">{a?.by === 'user' ? <span className="tag">Your choice</span> : available && percent(confidenceOf(song))}</td>
         <td className="c-why">
           {available && <button className="link" aria-expanded={why} aria-label={`Why is ${song.title} here?`} onClick={() => setWhy(!why)}>Why?</button>}
         </td>
-        <td className="c-move">{available && <MoveSelect song={song} groups={groups} move={move} />}</td>
+        <td className="c-move">{available && move && <MoveSelect id={`${list}-${song.key}`} song={song} groups={groups} move={move} />}</td>
       </tr>
       {why && (
         <tr className="why" style={color}>
@@ -352,7 +419,7 @@ const OUT = 'out';
  * the arrow keys, the browser selects each name on the way, so the song moves
  * only after Enter. Esc or Tab cancels.
  */
-function MoveSelect({ song, groups, move }: { song: Song; groups: Group[]; move: Move }) {
+function MoveSelect({ id, song, groups, move }: { id: string; song: Song; groups: Group[]; move: Move }) {
   const [draft, setDraft] = useState('');
   const byKey = useRef(false);
   const current = song.assignment?.groupId ?? OUT;
@@ -362,7 +429,7 @@ function MoveSelect({ song, groups, move }: { song: Song; groups: Group[]; move:
   };
   return (
     <>
-      <select id={`move-${song.key}`} aria-label={`Move ${song.title}`} value={draft}
+      <select id={id} aria-label={`Move ${song.title}`} value={draft}
         onPointerDown={() => { byKey.current = false; }}
         onKeyDown={(e) => {
           byKey.current = true;

@@ -1,4 +1,7 @@
-import type { BasisCheck, GroupIdea, Plan, Recommendation, ServiceName } from '../../shared/types.ts';
+import {
+  confidenceOf, isOpen, MAX_DECISIONS,
+  type BasisCheck, type GroupIdea, type Plan, type Recommendation, type ServiceName,
+} from '../../shared/types.ts';
 import { inBatches, type OpenRouter } from '../ai/openrouter.ts';
 import {
   assignPrompt, assignSchema, checkPrompt, checkSchema, recommendPrompt, recommendSchema,
@@ -76,7 +79,18 @@ export async function checkBasis(
   return { text, verdict, message: answer.message, groups: verdict === 'no' ? [] : groups };
 }
 
-/** Puts each song in a group. The songs that the AI does not understand stay for the user. */
+/**
+ * Selects the songs that the user must decide about: the songs with the lowest
+ * confidence. The app saves this selection. Without it, new songs would take
+ * the place of the songs that the user already decided about.
+ */
+export function selectDecisions(songs: StoredSong[]): void {
+  const lowest = songs.filter(isOpen).sort((a, b) => confidenceOf(a) - confidenceOf(b)).slice(0, MAX_DECISIONS);
+  const selected = new Set(lowest);
+  for (const song of songs) song.ask = selected.has(song);
+}
+
+/** Puts each song in a group. A song that the AI does not understand gets no group. */
 export async function assignSongs(
   service: ServiceName, songs: StoredSong[], plan: Plan, ai: OpenRouter, report: (done: number, total: number) => void,
 ): Promise<void> {

@@ -215,7 +215,7 @@ export function createApp(config: Config, db: Db, options: AppOptions = {}) {
       : split.recommendation?.options[option];
     if (!chosen) throw new UserError(400, 'This basis is not available.');
     split.plan = { title: chosen.title, groups: chosen.groups.map((g, i) => ({ ...g, id: `g${i + 1}` })) };
-    for (const song of split.songs) song.assignment = song.draft = undefined;
+    for (const song of split.songs) song.assignment = song.draft = song.ask = undefined;
     runner.start(split, 'assign');
     return c.json({});
   });
@@ -226,7 +226,7 @@ export function createApp(config: Config, db: Db, options: AppOptions = {}) {
     split.status = 'choosing';
     split.plan = undefined;
     split.undo = undefined;
-    for (const song of split.songs) song.assignment = song.draft = undefined;
+    for (const song of split.songs) song.assignment = song.draft = song.ask = undefined;
     store.save(split);
     return c.json(toView(split));
   });

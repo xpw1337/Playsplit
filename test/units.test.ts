@@ -9,8 +9,28 @@ import { OpenMusic, pickBest } from '../server/research/openMusic.ts';
 import { toFraction } from '../server/research/research.ts';
 import { artistSimilarity, cleanTitle, displayName, guessSongs, similarity } from '../server/research/text.ts';
 import { parseDuration } from '../server/services/youtube.ts';
-import { cleanGroups } from '../server/splits/curate.ts';
+import { cleanGroups, selectDecisions } from '../server/splits/curate.ts';
+import type { StoredSong } from '../server/splits/store.ts';
 import { nextQuotaReset } from '../server/splits/write.ts';
+
+test('selectDecisions prefers the songs that the app knows nothing about', () => {
+  const song = (key: string, extra: Partial<StoredSong>) => ({ key, title: key, artist: '', url: '', track: {}, ...extra }) as StoredSong;
+  const guess = (confidence: number, groupId: string | null = 'g1') => ({ assignment: { groupId, confidence, reason: '', by: 'ai' as const } });
+  const songs = [
+    song('sure', guess(0.9)),
+    song('no group fits', guess(0.95, null)),
+    ...Array.from({ length: 9 }, (_, i) => song(`low ${i}`, guess(0.5))),
+    song('unknown', { problem: 'no_match' }),
+    song('deleted', { problem: 'unavailable' }),
+    song('podcast', { problem: 'not_music' }),
+  ];
+  selectDecisions(songs);
+  const asked = songs.filter((s) => s.ask).map((s) => s.key);
+  assert.equal(asked.length, 10);
+  assert.ok(asked.includes('unknown'));
+  assert.ok(!asked.includes('podcast'), 'the music service is sure that this is not a song');
+  assert.ok(!asked.includes('no group fits') && !asked.includes('sure') && !asked.includes('deleted'));
+});
 
 test('cleanTitle removes the text that is not part of the song name', () => {
   const cases = {

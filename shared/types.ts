@@ -2,8 +2,11 @@
 
 export type ServiceName = 'youtube' | 'spotify';
 
-/** A song below this confidence goes to the user for a manual decision. */
+/** Below this confidence, the app is not sure about a song. */
 export const CONFIDENCE_LIMIT = 0.8;
+
+/** The user must decide about this number of songs or fewer in each split. */
+export const MAX_DECISIONS = 10;
 
 export interface PlaylistSummary {
   id: string;
@@ -61,6 +64,8 @@ export interface Song {
   profile?: SongProfile | undefined;
   problem?: SongProblem | undefined;
   assignment?: Assignment | undefined;
+  /** False if the user does not have to decide about this song, because other songs are less clear. */
+  ask?: boolean | undefined;
   /** What the user selected for a song that needs a decision. It stays after "Undo". */
   draft?: { groupId: string | null } | undefined;
   written?: boolean | undefined;
@@ -183,11 +188,22 @@ export interface MeView {
   aiReady: boolean;
 }
 
-/** True if a person must decide where this song goes. */
-export function needsDecision(song: Song): boolean {
-  if (song.problem === 'unavailable') return false;
-  const a = song.assignment;
-  if (!a) return true;
-  if (a.by === 'user') return false;
-  return a.groupId === null || a.confidence < CONFIDENCE_LIMIT;
+/** 0 to 1: how sure the app is about the position of this song. */
+export function confidenceOf(song: Song): number {
+  if (song.assignment) return song.assignment.confidence;
+  // Nothing sorts an item that is not music. Without a profile, the music service itself says what it is.
+  return song.problem === 'not_music' ? song.profile?.confidence ?? 1 : 0;
 }
+
+/** True if a decision of the user is useful: the app is not sure, or it found no sub-playlist. */
+export function isOpen(song: Song): boolean {
+  if (song.problem === 'unavailable' || song.assignment?.by === 'user') return false;
+  return !song.assignment?.groupId || song.assignment.confidence < CONFIDENCE_LIMIT;
+}
+
+/** True if a person must decide where this song goes. */
+export const needsDecision = (song: Song): boolean => song.ask !== false && isOpen(song);
+
+/** True if the app is not sure about this song, but the user does not have to decide. */
+export const isOptional = (song: Song): boolean =>
+  song.ask === false && isOpen(song) && confidenceOf(song) < CONFIDENCE_LIMIT;

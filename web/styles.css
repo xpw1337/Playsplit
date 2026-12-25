@@ -243,6 +243,10 @@ fieldset input:focus-visible { outline: none; }
 fieldset small { font-weight: 500; color: var(--soft); font-size: 0.875rem; }
 .decisions .actions { border-top: 1px solid var(--line); padding-top: 1rem; }
 
+/* Review: the other songs that are not sure. They have no yellow, because the user can ignore them. */
+.not-sure { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
+.not-sure h2 { margin: 0; }
+
 /* Review: the table */
 .legend + .tools { margin: 1rem 0; }
 .songs { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
