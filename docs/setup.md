@@ -32,11 +32,12 @@ Make a free key at [last.fm/api/account/create](https://www.last.fm/api/account/
 
 ## Spotify (optional)
 
-Read this before you use Spotify:
+Good to know about Spotify:
 
 - The app owner must have Spotify Premium. The [limit](https://developer.spotify.com/documentation/web-api/concepts/user-management) is the owner and five other users.
 - The [Spotify Developer Policy](https://developer.spotify.com/policy) does not permit Spotify content in an AI model. Playsplit thus finds each Spotify song in MusicBrainz or Last.fm, and sends only the data from these databases to the AI. [`server/research/evidence.ts`](../server/research/evidence.ts) applies this rule, and a test examines it. If a song is in neither database, the app has no guess for it.
 - This decreases the policy risk, but Spotify did not confirm that it is sufficient. The policy also does not permit the analysis of Spotify content, and it limits products that use content from a different service.
+- The automatic tests use a simulated Spotify service, so start with a small playlist.
 
 To connect Spotify:
 

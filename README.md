@@ -36,10 +36,10 @@ npm run dev
 
 Open http://127.0.0.1:3000.
 
-## Limits
+## Good to know
 
-- **YouTube** permits approximately 200 added songs each day, for all users of the app together. If the app reaches the limit, it saves the progress and continues the next day.
-- **Spotify** support is in the code, but it is tested only with a simulated service. Spotify requires a Premium account from the app owner and permits five other users. Read the [notes about Spotify](docs/setup.md#spotify-optional) first.
+- **Large playlists** work too. YouTube permits approximately 200 added songs each day for all users together, so the app saves the progress and continues automatically the next day.
+- **Spotify** support is included as an option. It needs a Premium account for the app owner and is for the owner and up to five other users. The [setup guide](docs/setup.md#spotify-optional) has the details.
 - **Cost:** the AI and the web search use your OpenRouter credit.
 
 ## Code
@@ -52,7 +52,3 @@ TypeScript, with [Hono](https://hono.dev) and SQLite on the server and React in 
 | `web/` | The web page |
 | `shared/` | Types and rules that both use |
 | `test/` | Tests with simulated services (`npm test`) |
-
-## Status
-
-The project is complete and works with YouTube. There is no active development since December 2026.
