@@ -44,7 +44,7 @@ export function loadConfig(raw: Env): Config {
     dataDir: env('DATA_DIR') ?? './data',
     oauth: { ...(youtube && { youtube }), ...(spotify && { spotify }) },
     openRouterKey: env('OPENROUTER_API_KEY'),
-    model: env('OPENROUTER_MODEL') ?? 'google/gemini-3.5-flash-lite',
+    model: env('OPENROUTER_MODEL') ?? 'deepseek/deepseek-v4.1-flash-1214',
     searchEngine: env('OPENROUTER_SEARCH_ENGINE') ?? 'parallel',
     webSearchLimit: limit,
     musicBrainzContact: env('MUSICBRAINZ_CONTACT'),

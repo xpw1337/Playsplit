@@ -32,7 +32,8 @@ export class OpenRouter {
     const answer = await requestJson<ChatAnswer>('OpenRouter', URL_CHAT, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}` },
-      json: { model: this.#config.model, ...body },
+      // Without a level, some models think for a long time, and a request can reach the time limit.
+      json: { model: this.#config.model, reasoning: { effort: 'low' }, ...body },
       timeoutMs: 120_000,
       retries: 2,
     });
